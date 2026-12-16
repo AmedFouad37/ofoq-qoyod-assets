@@ -1026,6 +1026,38 @@ button, input, select, textarea {
 .pdf-head h2 { margin: 0; font-size: 18px; color: #0f2942; }
 .pdf-head p { margin: 2px 0 0; font-size: 12.5px; color: #667b90; }
 
+/* Qoyod Native DE Assistant Modal */
+.qoyod-guide-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.qoyod-guide-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.qoyod-guide-row .g-label {
+  font-size: 12px;
+  color: var(--ink-soft);
+  display: block;
+}
+.qoyod-guide-row .g-val {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.qoyod-verify-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1.5px dashed var(--border-strong);
+}
+
 /* Share & Install Modal */
 .share-brand-strip {
   display: flex;

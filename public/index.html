@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=1.2.0">
+  <link rel="stylesheet" href="/styles.css?v=1.3.0">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
 </head>
 <body>
@@ -287,11 +287,10 @@
 
           <div id="dep-skipped-box" class="skipped-box" hidden></div>
 
-          <!-- Balanced Journal Entry Preview -->
           <div class="je-preview-box">
             <div class="je-preview-header">
-              <strong>معاينة قيد اليومية الذي سيُرحَّل إلى قيود</strong>
-              <span class="badge badge-success">متوازن ✓</span>
+              <strong>الأثر المحاسبي المتوقع بعد الحفظ في شاشة «إهلاك جديد» بقيود</strong>
+              <span class="badge badge-success">إهلاك قيود الرسمي (DE) ✓</span>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -306,7 +305,7 @@
                 <tbody id="dep-je-tbody"></tbody>
                 <tfoot>
                   <tr class="total-row">
-                    <td colspan="2">الإجمالي</td>
+                    <td colspan="2">الإجمالي المتوقع</td>
                     <td class="num" id="dep-je-total-debit">0.00</td>
                     <td class="num" id="dep-je-total-credit">0.00</td>
                   </tr>
@@ -317,10 +316,10 @@
 
           <div class="run-cta-wrap">
             <button type="button" id="btn-execute-depreciation" class="btn-primary btn-lg" disabled>
-              ▶ ترحيل قيد الإهلاك إلى قيود الآن
+              🔗 تجهيز وفتح شاشة «إهلاك جديد» في قيود
             </button>
             <p class="helper-note">
-              بمجرد الترحيل يتحدث الشهر المفترض التالي تلقائياً لكل أصل/سيارة تم ترحيلها دون التأثير على بقية الأصول.
+              لا يتم إنشاء أي قيد يدوي — يفتح التطبيق شاشة <strong>الأصول الثابتة / الإهلاك / إهلاك جديد</strong> الرسمية في قيود مع البيانات جاهزة للنسخ ثم يتحقق من الحفظ ويزامن الأرصدة تلقائياً.
             </p>
           </div>
         </div>
@@ -372,6 +371,11 @@
             <div class="field field-full">
               <label for="set-api-base">رابط واجهة قيود (API Base URL)</label>
               <input type="url" id="set-api-base" dir="ltr" class="input-ltr" value="https://api.qoyod.com/2.0">
+            </div>
+
+            <div class="field field-full">
+              <label for="set-qoyod-dep-url">رابط شاشة «إهلاك جديد» في حسابك على قيود</label>
+              <input type="url" id="set-qoyod-dep-url" dir="ltr" class="input-ltr" value="https://www.qoyod.com/tenant/depreciations/new" placeholder="https://www.qoyod.com/tenant/depreciations/new">
             </div>
 
             <div class="field">
@@ -563,17 +567,34 @@
     </div>
   </div>
 
-  <!-- Modal: Confirm Depreciation Run (Batch OR Single Car!) -->
+  <!-- Modal: Qoyod Native Depreciation Screen Assistant (No Manual JE!) -->
   <div id="confirm-run-modal" class="modal-overlay" hidden>
     <div class="modal-card modal-card-lg">
       <div class="modal-header">
-        <h3 id="confirm-run-title">تأكيد ترحيل قيد الإهلاك إلى قيود</h3>
+        <h3 id="confirm-run-title">مساعد الترحيل الرسمي — شاشة «إهلاك جديد» في قيود</h3>
         <button type="button" class="modal-close" data-close-modal="confirm-run-modal">&times;</button>
       </div>
       <div id="confirm-run-body" class="modal-body-stack"></div>
-      <div class="btn-row" style="margin-top:16px">
-        <button type="button" id="btn-confirm-post-qoyod" class="btn-primary">✓ تأكيد والترحيل الفوري لقيود</button>
-        <button type="button" class="btn-secondary" data-close-modal="confirm-run-modal">تراجع</button>
+
+      <div class="qoyod-verify-panel">
+        <div class="field field-full" style="margin-bottom:10px">
+          <label for="qoyod-de-ref">الرقم المرجعي المسجّل في قيود بعد الحفظ (اختياري — مثال: DE85)</label>
+          <input type="text" id="qoyod-de-ref" dir="ltr" class="input-ltr" placeholder="DE85">
+        </div>
+        <div id="qoyod-verify-feedback" class="alert-box" hidden></div>
+        <div class="btn-row">
+          <a id="btn-open-qoyod-de-screen" class="btn-gold" style="flex:1;text-decoration:none" href="https://www.qoyod.com/tenant/depreciations/new" target="_blank" rel="noopener">
+            🔗 1. فتح شاشة «إهلاك جديد» في قيود
+          </a>
+          <button type="button" id="btn-confirm-post-qoyod" class="btn-primary" style="flex:1">
+            ✓ 2. تم الحفظ في قيود — تحقّق ومزامنة
+          </button>
+        </div>
+        <div class="btn-row" style="margin-top:8px">
+          <a class="btn-secondary btn-sm" style="text-decoration:none" href="https://www.qoyod.com/tenant/fixed_assets" target="_blank" rel="noopener">فتح صفحة الأصول الثابتة في قيود</a>
+          <button type="button" id="btn-copy-qoyod-guide" class="btn-secondary btn-sm">نسخ ملخص البيانات</button>
+          <button type="button" class="btn-secondary btn-sm" data-close-modal="confirm-run-modal">إغلاق</button>
+        </div>
       </div>
     </div>
   </div>
@@ -679,6 +700,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="/app.js?v=1.2.0"></script>
+  <script type="module" src="/app.js?v=1.3.0"></script>
 </body>
 </html>

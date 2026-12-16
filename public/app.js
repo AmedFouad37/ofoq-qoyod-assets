@@ -265,6 +265,9 @@ async function loadBootstrap() {
       ? 'سحابي دائم (Redis + قيود) ✓'
       : 'مباشر عبر قيود [OFOQ] ✓';
     $('set-api-base').value = data.apiBase || 'https://api.qoyod.com/2.0';
+    if ($('set-qoyod-dep-url')) {
+      $('set-qoyod-dep-url').value = data.settings?.qoyodDepreciationUrl || 'https://www.qoyod.com/tenant/depreciations/new';
+    }
     $('set-company-name').value = data.settings?.companyName || 'شركة أفق البناء والأعمار';
     $('set-company-en').value = data.settings?.companyNameEn || 'Ofoq Al-Binaa & Al-Emar Co.';
     $('set-currency').value = data.settings?.currency || 'ر.س';
@@ -797,8 +800,8 @@ function renderDepreciationPreview(plan) {
     execBtn.disabled = !allowed || plan.totalAmount <= 0;
     execBtn.textContent =
       plan.runMode === 'single'
-        ? `🚗 ترحيل إهلاك السيارة إلى قيود (${fmtMoneyWithCur(plan.totalAmount)})`
-        : `📦 ترحيل إهلاك ${plan.period.periodLabel} دفعة واحدة (${plan.lines.length} أصل — ${fmtMoneyWithCur(plan.totalAmount)})`;
+        ? `🚗 فتح شاشة «إهلاك جديد» بقيود لهذه السيارة (${fmtMoneyWithCur(plan.totalAmount)})`
+        : `🔗 فتح شاشة «إهلاك جديد» بقيود لـ ${plan.period.periodLabel} دفعة واحدة (${fmtMoneyWithCur(plan.totalAmount)})`;
   }
 
   if (plan?.skipped && plan.skipped.length) {
@@ -817,9 +820,13 @@ function renderDepreciationPreview(plan) {
   }
 }
 
-// ---------- UNIFIED CONFIRMATION MODAL (BATCH OR SINGLE CAR) ----------
+// ---------- QOYOD NATIVE DEPRECIATION SCREEN ASSISTANT (NO MANUAL JE!) ----------
+function getQoyodDepreciationUrl() {
+  return state.bootstrap?.settings?.qoyodDepreciationUrl || 'https://www.qoyod.com/tenant/depreciations/new';
+}
+
 async function openConfirmModalForPayload(payload) {
-  showToast('جاري تجهيز معاينة القيد المحاسبي...', 1800);
+  showToast('جاري تجهيز بيانات شاشة «إهلاك جديد» في قيود...', 1600);
   try {
     const res = await apiFetch('/api/depreciation/preview', {
       method: 'POST',
@@ -834,58 +841,110 @@ async function openConfirmModalForPayload(payload) {
     state.pendingConfirmRequest = payload;
     state.pendingConfirmPlan = plan;
 
+    const guide = plan.qoyodFormGuide || {
+      classification: 'سيارات',
+      assetName: plan.runMode === 'single' ? plan.lines[0].assetName : 'جميع الأصول',
+      periodTypeLabel: plan.calcMethod === 'equal_12' ? 'شهري' : 'يومي',
+      fromDate: plan.period.fromDate,
+      toDate: plan.period.toDate,
+      expectedAmount: plan.totalAmount,
+      currentAccumulatedBalances: [],
+    };
+
     const isSingle = plan.runMode === 'single';
     $('confirm-run-title').textContent = isSingle
-      ? `تأكيد ترحيل إهلاك سيارة واحدة إلى قيود`
-      : `تأكيد ترحيل إهلاك ${plan.period.periodLabel} دفعة واحدة`;
+      ? `مساعد الإهلاك الرسمي (سيارة واحدة) — شاشة قيود`
+      : `مساعد الإهلاك الرسمي (دفعة واحدة) — ${plan.period.periodLabel}`;
 
-    const jeRows = [
-      ...plan.debitAmounts.map(
-        (d) => `<tr><td>${escapeHtml(d.code)} — ${escapeHtml(d.name)}</td><td class="num"><strong>${fmtMoney(d.amount)}</strong></td><td class="num">—</td></tr>`
-      ),
-      ...plan.creditAmounts.map(
-        (c) => `<tr><td>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</td><td class="num">—</td><td class="num"><strong>${fmtMoney(c.amount)}</strong></td></tr>`
-      ),
-    ].join('');
+    $('btn-open-qoyod-de-screen').href = getQoyodDepreciationUrl();
+    $('qoyod-de-ref').value = '';
+    $('qoyod-verify-feedback').hidden = true;
+
+    const renderRow = (label, value, copyVal = null, isLtr = false) => `
+      <div class="qoyod-guide-row">
+        <div>
+          <span class="g-label">${escapeHtml(label)}</span>
+          <span class="g-val ${isLtr ? 'num' : ''}">${escapeHtml(value)}</span>
+        </div>
+        ${
+          copyVal !== null
+            ? `<button type="button" class="btn-secondary btn-sm" data-copy-val="${escapeHtml(copyVal)}">نسخ</button>`
+            : ''
+        }
+      </div>
+    `;
 
     $('confirm-run-body').innerHTML = `
-      <div class="alert-box alert-warning" style="margin-bottom:0">
-        سيتم ترحيل قيد يومية رسمي متوازن إلى حساب <strong>${escapeHtml(companyName())}</strong> في قيود.
+      <div class="alert-box alert-success" style="margin-bottom:0">
+        <strong>إهلاك رسمي عبر شاشة قيود (بدون قيد يدوي):</strong>
+        أدخل القيم التالية في شاشة <strong>الأصول الثابتة / الإهلاك / إهلاك جديد</strong> في قيود واضغط <strong>حفظ</strong>، ثم ارجع هنا واضغط <strong>«تم الحفظ في قيود — تحقّق ومزامنة»</strong>.
       </div>
-      <div><strong>نوع الترحيل:</strong> ${isSingle ? `🚗 سيارة واحدة (${escapeHtml(plan.lines[0].assetName)})` : `📦 دفعة واحدة (${plan.lines.length} أصل)`}</div>
-      <div><strong>الشهر المرحّل:</strong> ${escapeHtml(plan.period.periodLabel)} • <strong>تاريخ القيد:</strong> <span class="num">${escapeHtml(plan.period.entryDate)}</span></div>
-      <div><strong>قيمة الإهلاك:</strong> <strong class="num" style="font-size:18px;color:#0f2942">${fmtMoneyWithCur(plan.totalAmount)}</strong></div>
-      <div class="table-wrap" style="margin-top:6px">
-        <table class="data-table">
-          <thead><tr><th>الحساب</th><th>مدين</th><th>دائن</th></tr></thead>
-          <tbody>${jeRows}</tbody>
-        </table>
+      <div class="qoyod-guide-grid">
+        ${renderRow('تصنيف الأصل *', guide.classification, guide.classification)}
+        ${renderRow('اسم الأصل *', guide.assetName, guide.assetName)}
+        ${renderRow('نوع فترة الإهلاك *', guide.periodTypeLabel, null)}
+        ${renderRow('الفترة — من *', guide.fromDate, guide.fromDate, true)}
+        ${renderRow('الفترة — إلى *', guide.toDate, guide.toDate, true)}
+        ${renderRow('قيمة الإهلاك المتوقعة للمطابقة', fmtMoneyWithCur(guide.expectedAmount), String(guide.expectedAmount), true)}
       </div>
     `;
     $('confirm-run-modal').hidden = false;
   } catch (err) {
-    showToast(err.message || 'تعذر تجهيز القيد.');
+    showToast(err.message || 'تعذر تجهيز بيانات شاشة قيود.');
   }
 }
 
 async function executePendingDepreciationRun() {
-  if (!state.pendingConfirmRequest) return;
+  const plan = state.pendingConfirmPlan;
+  if (!plan) return;
   const btn = $('btn-confirm-post-qoyod');
+  const fb = $('qoyod-verify-feedback');
   btn.disabled = true;
-  btn.textContent = 'جاري ترحيل القيد إلى قيود...';
+  btn.textContent = 'جاري التحقق من أرصدة قيود...';
+  fb.hidden = true;
 
   try {
-    const res = await apiFetch('/api/depreciation/run', {
+    const res = await apiFetch('/api/depreciation/verify-qoyod', {
       method: 'POST',
-      body: JSON.stringify(state.pendingConfirmRequest),
+      body: JSON.stringify({
+        mode: plan.runMode,
+        calcMethod: plan.calcMethod,
+        periodKey: plan.period.periodKey,
+        periodLabel: plan.period.periodLabel,
+        fromDate: plan.period.fromDate,
+        toDate: plan.period.toDate,
+        entryDate: plan.period.entryDate,
+        expectedAmount: plan.totalAmount,
+        qoyodReference: $('qoyod-de-ref').value.trim(),
+        beforeBalances: plan.qoyodFormGuide?.currentAccumulatedBalances || [],
+        lines: plan.lines,
+        debitAmounts: plan.debitAmounts,
+        creditAmounts: plan.creditAmounts,
+        createdBy: state.session?.name || '',
+        createdByPhone: state.session?.phone || '',
+      }),
     });
 
+    if (res.snapshot) {
+      state.snapshot = res.snapshot;
+      renderSpotlight();
+      renderKpis();
+      renderAssetsList();
+      syncDepreciationControlsFromSnapshot();
+      renderRunsHistory();
+    }
+
+    if (!res.detected) {
+      fb.className = 'alert-box alert-warning';
+      fb.textContent = res.message;
+      fb.hidden = false;
+      return;
+    }
+
     $('confirm-run-modal').hidden = true;
-    state.snapshot = res.snapshot;
     state.pendingConfirmRequest = null;
     state.pendingConfirmPlan = null;
 
-    // Refresh targetMonth if current month is now fully cleared!
     const stillHas = (state.snapshot.availableMonths || []).find(
       (m) => m.monthKey === state.targetMonth && m.dueCount > 0
     );
@@ -893,29 +952,21 @@ async function executePendingDepreciationRun() {
       state.targetMonth = state.snapshot.summary?.nextDueMonthKey || state.targetMonth;
     }
     selectAllDueForMonth(state.targetMonth);
-
     renderSpotlight();
     renderKpis();
     renderAssetsList();
     syncDepreciationControlsFromSnapshot();
     renderRunsHistory();
-    if (state.currentTab === 'depreciation') {
-      scheduleDepreciationPreview(true);
-    }
+    if (state.currentTab === 'depreciation') scheduleDepreciationPreview(true);
 
-    const jeId = res.run?.qoyodJournalEntryId;
-    showToast(
-      jeId
-        ? `تم ترحيل قيد الإهلاك إلى قيود بنجاح! رقم القيد: #${jeId} ✓`
-        : 'تم ترحيل قيد الإهلاك بنجاح ✓',
-      5000
-    );
+    showToast(res.message || 'تم التحقق ومزامنة الإهلاك الرسمي من قيود ✓', 5500);
   } catch (err) {
-    $('confirm-run-modal').hidden = true;
-    showToast(err.message || 'فشل ترحيل القيد إلى قيود.', 5000);
+    fb.className = 'alert-box alert-error';
+    fb.textContent = err.message || 'تعذر التحقق من أرصدة قيود.';
+    fb.hidden = false;
   } finally {
     btn.disabled = false;
-    btn.textContent = '✓ تأكيد والترحيل الفوري لقيود';
+    btn.textContent = '✓ 2. تم الحفظ في قيود — تحقّق ومزامنة';
   }
 }
 
@@ -971,8 +1022,8 @@ function renderRunsHistory() {
           <span class="badge ${r.runMode === 'single' ? 'badge-info' : 'badge-warning'}" style="margin-inline-start:6px">
             ${r.runMode === 'single' ? 'سيارة واحدة' : `دفعة (${(r.lines || []).length} أصل)`}
           </span>
-          <span class="badge ${r.mode === 'live' ? 'badge-success' : 'badge-neutral'}" style="margin-inline-start:4px">
-            ${r.mode === 'live' ? `قيود #${r.qoyodJournalEntryId || ''}` : 'تجريبي'}
+          <span class="badge ${r.mode === 'qoyod_native' || r.mode === 'live' ? 'badge-success' : 'badge-neutral'}" style="margin-inline-start:4px">
+            ${r.mode === 'qoyod_native' ? `إهلاك قيود ${r.qoyodReference || 'DE'}` : r.mode === 'live' ? `قيود #${r.qoyodJournalEntryId || ''}` : 'تجريبي'}
           </span>
         </div>
         <strong class="num" style="color:#0f2942;font-size:15.5px">${fmtMoneyWithCur(r.totalAmount)}</strong>
@@ -1605,6 +1656,36 @@ function bindEvents() {
   });
   $('btn-confirm-post-qoyod').addEventListener('click', executePendingDepreciationRun);
 
+  $('confirm-run-body').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-copy-val]');
+    if (!btn) return;
+    try {
+      await navigator.clipboard.writeText(btn.dataset.copyVal);
+      showToast(`تم نسخ: ${btn.dataset.copyVal} ✓`);
+    } catch {
+      showToast(btn.dataset.copyVal);
+    }
+  });
+
+  $('btn-copy-qoyod-guide').addEventListener('click', async () => {
+    const g = state.pendingConfirmPlan?.qoyodFormGuide;
+    if (!g) return;
+    const text = [
+      `تصنيف الأصل: ${g.classification}`,
+      `اسم الأصل: ${g.assetName}`,
+      `نوع فترة الإهلاك: ${g.periodTypeLabel}`,
+      `من: ${g.fromDate}`,
+      `إلى: ${g.toDate}`,
+      `القيمة المتوقعة: ${fmtMoneyWithCur(g.expectedAmount)}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('تم نسخ ملخص بيانات شاشة قيود ✓');
+    } catch {
+      showToast('تعذر النسخ التلقائي');
+    }
+  });
+
   $('history-filter-chips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
@@ -1683,6 +1764,7 @@ function bindEvents() {
         body: JSON.stringify({
           apiKey: $('set-api-key').value.trim() || undefined,
           apiBase: $('set-api-base').value.trim(),
+          qoyodDepreciationUrl: $('set-qoyod-dep-url')?.value.trim() || undefined,
           companyName: $('set-company-name').value.trim(),
           companyNameEn: $('set-company-en').value.trim(),
           currency: $('set-currency').value.trim(),
