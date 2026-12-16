@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: ofoq-qoyod-assets
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: "echo No server build dependencies required"
+    startCommand: "node scripts/local-server.js"
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: QOYOD_API_BASE
+        value: "https://api.qoyod.com/2.0"
+      - key: QOYOD_API_KEY
+        sync: false
+      - key: KV_PREFIX
+        value: "ofoq"
+      - key: ADMIN_PIN
+        value: ""

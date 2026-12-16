@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f2942">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="أفق البناء">
+  <title>شركة أفق البناء والأعمار — الأصول الثابتة والإهلاك</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/x-icon" href="/icons/qoyod-app.ico">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=1.0.0">
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
+</head>
+<body>
+  <!-- Full-Screen Login & Activation Gate -->
+  <div id="auth-screen" class="auth-screen" hidden>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="/icons/logo.png" alt="شعار شركة أفق البناء والأعمار" width="76" height="76">
+        <h1 id="auth-company-name">شركة أفق البناء والأعمار</h1>
+        <p>نظام الأصول الثابتة وتشغيل الإهلاك — ربط قيود</p>
+      </div>
+
+      <form id="login-form" class="form-grid" novalidate>
+        <div class="field field-full">
+          <label for="login-name">الإسم <span class="req">*</span></label>
+          <input type="text" id="login-name" placeholder="مثال: احمد فؤاد" autocomplete="name" required>
+        </div>
+        <div class="field field-full">
+          <label for="login-phone">رقم التليفون <span class="req">*</span></label>
+          <input type="tel" id="login-phone" dir="ltr" class="input-ltr" inputmode="tel" placeholder="011xxxxxxxx" autocomplete="tel" required>
+        </div>
+        <div class="field field-full">
+          <label for="login-code">كود التفعيل / التحقق <span class="req">*</span></label>
+          <input type="text" id="login-code" dir="ltr" class="input-ltr" autocomplete="one-time-code" placeholder="أدخل الكود الخاص بك" required>
+        </div>
+
+        <div id="login-error" class="alert-box alert-error field-full" hidden></div>
+
+        <div class="field field-full" style="gap:10px;margin-top:4px">
+          <button type="submit" class="btn-primary btn-lg">تفعيل والدخول للتطبيق</button>
+          <button type="button" id="btn-request-code-wa" class="btn-secondary btn-lg">
+            طلب كود التفعيل عبر واتساب من الأدمن
+          </button>
+        </div>
+      </form>
+      <p class="helper-note" style="margin-top:14px">
+        يتم حفظ التفعيل تلقائياً على جهازك وتحديد الشاشات المتاحة حسب صلاحيات حسابك.
+      </p>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div id="app" class="app-shell" hidden>
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <img src="/icons/logo.png" alt="شعار شركة أفق البناء والأعمار">
+          </div>
+          <div class="brand-text">
+            <h1 id="header-company-name">شركة أفق البناء والأعمار</h1>
+            <p>الأصول الثابتة وتشغيل الإهلاك — قيود</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <span id="mode-badge" class="status-pill status-demo" title="حالة الاتصال بقيود">جاري الاتصال...</span>
+          <button type="button" id="btn-sync-accounts" class="icon-btn" title="تحديث الأرصدة من قيود" aria-label="تحديث الأرصدة من قيود">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"/>
+              <polyline points="1 20 1 14 7 14"/>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+            </svg>
+          </button>
+          <button type="button" id="btn-logout" class="icon-btn" title="تسجيل الخروج" aria-label="تسجيل الخروج">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+              <polyline points="16 17 21 12 16 7"/>
+              <line x1="21" y1="12" x2="9" y2="12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="user-strip">
+        <div class="user-strip-inner">
+          <span>المستخدم: <strong id="active-user-name">—</strong> <span id="active-user-phone" class="num" style="opacity:0.85"></span></span>
+          <span id="active-user-role" class="role-badge">مستخدم</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Demo Mode Banner -->
+    <div id="demo-banner" class="notice-banner" hidden>
+      <div class="notice-banner-inner">
+        <span><strong>الوضع التجريبي:</strong> أدخل مفتاح <strong>Qoyod API</strong> من الإعدادات للربط المباشر بحساب شركة أفق البناء والأعمار.</span>
+        <button type="button" class="link-btn" data-go-tab="settings">الإعدادات</button>
+      </div>
+    </div>
+
+    <main class="main-content">
+      <!-- TAB 1: FIXED ASSETS OVERVIEW -->
+      <section id="tab-assets" class="tab-panel active" aria-label="الأصول الثابتة">
+        <!-- KPI Summary Grid -->
+        <div class="kpi-grid">
+          <div class="kpi-card kpi-navy">
+            <span class="kpi-label">إجمالي تكلفة الأصول</span>
+            <strong class="kpi-value num" id="kpi-total-cost">0.00</strong>
+            <span class="kpi-sub" id="kpi-assets-count">0 أصول نشطة</span>
+          </div>
+          <div class="kpi-card kpi-gold">
+            <span class="kpi-label">إجمالي مجمع الإهلاك</span>
+            <strong class="kpi-value num" id="kpi-total-accum">0.00</strong>
+            <span class="kpi-sub" id="kpi-avg-pct">0% نسبة الإهلاك</span>
+          </div>
+          <div class="kpi-card kpi-green">
+            <span class="kpi-label">صافي القيمة الدفترية</span>
+            <strong class="kpi-value num" id="kpi-total-nbv">0.00</strong>
+            <span class="kpi-sub">التكلفة − مجمع الإهلاك</span>
+          </div>
+          <div class="kpi-card kpi-slate">
+            <span class="kpi-label">رصيد مصروف الإهلاك</span>
+            <strong class="kpi-value num" id="kpi-total-expense">0.00</strong>
+            <span class="kpi-sub" id="kpi-last-sync">آخر مزامنة: —</span>
+          </div>
+        </div>
+
+        <!-- Quick Action Bar -->
+        <div class="action-bar-card">
+          <div class="action-bar-left">
+            <button type="button" id="btn-go-run-dep" class="btn-primary">
+              ▶ تشغيل الإهلاك الآن
+            </button>
+            <button type="button" id="btn-export-assets-pdf" class="btn-secondary">
+              📄 كشف الأصول PDF
+            </button>
+          </div>
+          <button type="button" id="btn-refresh-assets" class="text-btn">↻ مزامنة قيود</button>
+        </div>
+
+        <!-- Filter & Search Card -->
+        <div class="card">
+          <div class="card-header">
+            <h2>سجل حسابات الأصول الثابتة والإهلاك (حي من قيود)</h2>
+          </div>
+
+          <div class="filter-chips" id="assets-filter-chips">
+            <button type="button" class="chip active" data-filter="active">الأصول النشطة (ذات رصيد)</button>
+            <button type="button" class="chip" data-filter="all">جميع حسابات الأصول</button>
+            <button type="button" class="chip" data-filter="dep-accounts">حسابات المجمع والمصروف</button>
+          </div>
+
+          <div class="search-wrap">
+            <input type="search" id="assets-search" placeholder="ابحث برقم الحساب أو اسم الأصل (مثال: سيارات، 120101، داش كام)...">
+          </div>
+
+          <div id="assets-loading" class="empty-state" hidden>جاري سحب أرصدة الأصول الثابتة من قيود...</div>
+          <div id="assets-error" class="alert-box alert-error" hidden></div>
+          <div id="assets-list" class="assets-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: RUN DEPRECIATION -->
+      <section id="tab-depreciation" class="tab-panel" aria-label="تشغيل الإهلاك">
+        <!-- Step 1: Period & Options -->
+        <div class="card">
+          <div class="card-header">
+            <h2>
+              <span class="step-dot">1</span>
+              تحديد فترة تشغيل الإهلاك الآلي
+            </h2>
+            <span class="badge badge-info">حساب تلقائي حسب النسبة السنوية</span>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="dep-period-type">نوع فترة الإهلاك</label>
+              <select id="dep-period-type">
+                <option value="monthly">شهري (قسط شهر واحد = السنوي ÷ 12)</option>
+                <option value="quarterly">ربع سنوي (3 أشهر = السنوي ÷ 4)</option>
+                <option value="semiannual">نصف سنوي (6 أشهر = السنوي ÷ 2)</option>
+                <option value="annual">سنوي كامل (12 شهراً)</option>
+                <option value="days">عدد أيام محدد (الأيام ÷ 365)</option>
+              </select>
+            </div>
+
+            <div class="field" id="field-dep-year">
+              <label for="dep-year">السنة المالية</label>
+              <input type="number" id="dep-year" class="input-ltr num" min="2020" max="2040">
+            </div>
+
+            <div class="field" id="field-dep-month">
+              <label for="dep-month">الشهر</label>
+              <select id="dep-month">
+                <option value="1">يناير (01)</option>
+                <option value="2">فبراير (02)</option>
+                <option value="3">مارس (03)</option>
+                <option value="4">أبريل (04)</option>
+                <option value="5">مايو (05)</option>
+                <option value="6">يونيو (06)</option>
+                <option value="7">يوليو (07)</option>
+                <option value="8">أغسطس (08)</option>
+                <option value="9">سبتمبر (09)</option>
+                <option value="10">أكتوبر (10)</option>
+                <option value="11">نوفمبر (11)</option>
+                <option value="12">ديسمبر (12)</option>
+              </select>
+            </div>
+
+            <div class="field" id="field-dep-quarter" hidden>
+              <label for="dep-quarter">الربع</label>
+              <select id="dep-quarter">
+                <option value="1">الربع الأول (يناير - مارس)</option>
+                <option value="2">الربع الثاني (أبريل - يونيو)</option>
+                <option value="3">الربع الثالث (يوليو - سبتمبر)</option>
+                <option value="4">الربع الرابع (أكتوبر - ديسمبر)</option>
+              </select>
+            </div>
+
+            <div class="field" id="field-dep-half" hidden>
+              <label for="dep-half">النصف</label>
+              <select id="dep-half">
+                <option value="1">النصف الأول (يناير - يونيو)</option>
+                <option value="2">النصف الثاني (يوليو - ديسمبر)</option>
+              </select>
+            </div>
+
+            <div class="field" id="field-dep-days" hidden>
+              <label for="dep-days">عدد الأيام</label>
+              <input type="number" id="dep-days" class="input-ltr num" min="1" max="366" value="30">
+            </div>
+
+            <div class="field">
+              <label for="dep-entry-date">تاريخ القيد في قيود <span class="req">*</span></label>
+              <input type="date" id="dep-entry-date" class="input-ltr num">
+            </div>
+
+            <div class="field field-full">
+              <label for="dep-description">بيان القيد المحاسبي (اختياري — يُولَّد تلقائياً إذا تُرك فارغاً)</label>
+              <input type="text" id="dep-description" placeholder="مثال: قيد إهلاك الأصول الثابتة لشهر ديسمبر 2026">
+            </div>
+          </div>
+
+          <div class="sub-section-title">الأصول المشمولة في تشغيل الإهلاك:</div>
+          <div id="dep-asset-selector" class="asset-check-list"></div>
+        </div>
+
+        <!-- Step 2: Strict Auto-Calculated Preview & Double Entry -->
+        <div class="card">
+          <div class="card-header">
+            <h2>
+              <span class="step-dot">2</span>
+              معاينة الاحتساب الآلي والقيد المحاسبي
+            </h2>
+            <button type="button" id="btn-recalc-preview" class="text-btn">↻ إعادة الحساب</button>
+          </div>
+
+          <div id="dep-duplicate-warning" class="alert-box alert-warning" hidden>
+            <div id="dep-duplicate-text"></div>
+            <label class="checkbox-row" style="margin-top:8px">
+              <input type="checkbox" id="dep-allow-duplicate">
+              <span>أؤكد رغبتي في ترحيل قيد إضافي لهذه الفترة رغم تشغيلها مسبقاً</span>
+            </label>
+          </div>
+
+          <div id="dep-preview-error" class="alert-box alert-error" hidden></div>
+
+          <div class="table-wrap">
+            <table class="data-table" id="dep-breakdown-table">
+              <thead>
+                <tr>
+                  <th>الأصل</th>
+                  <th>التكلفة</th>
+                  <th>النسبة</th>
+                  <th>القسط المحسوب</th>
+                  <th>صافي بعد الإهلاك</th>
+                </tr>
+              </thead>
+              <tbody id="dep-breakdown-tbody">
+                <tr><td colspan="5" class="muted-cell">جاري احتساب الإهلاك الآلي...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div id="dep-skipped-box" class="skipped-box" hidden></div>
+
+          <!-- Balanced Journal Entry Preview -->
+          <div class="je-preview-box" id="dep-je-box">
+            <div class="je-preview-header">
+              <strong>معاينة قيد اليومية (Journal Entry) الذي سيُرحَّل إلى قيود</strong>
+              <span class="badge badge-success" id="dep-je-balance-badge">متوازن ✓</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table je-table">
+                <thead>
+                  <tr>
+                    <th>الحساب في قيود</th>
+                    <th>الطرف</th>
+                    <th>مدين (Debit)</th>
+                    <th>دائن (Credit)</th>
+                  </tr>
+                </thead>
+                <tbody id="dep-je-tbody"></tbody>
+                <tfoot>
+                  <tr class="total-row">
+                    <td colspan="2">الإجمالي</td>
+                    <td class="num" id="dep-je-total-debit">0.00</td>
+                    <td class="num" id="dep-je-total-credit">0.00</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+
+          <div class="run-cta-wrap">
+            <button type="button" id="btn-execute-depreciation" class="btn-primary btn-lg" disabled>
+              ▶ تشغيل وترحيل قيد الإهلاك إلى قيود الآن
+            </button>
+            <p class="helper-note">
+              يتم الحساب تلقائياً بنسبة الإهلاك السنوية المُعتمدة وترحيل القيد مباشرة إلى قيود عبر <code>POST /2.0/journal_entries</code>.
+            </p>
+          </div>
+        </div>
+
+        <!-- Step 3: History of Depreciation Runs & Qoyod Entries -->
+        <div class="card">
+          <div class="card-header">
+            <h2>سجل تشغيلات الإهلاك والقيود المرحّلة</h2>
+            <span class="badge badge-neutral" id="dep-runs-count">0</span>
+          </div>
+
+          <div class="filter-chips" id="history-filter-chips">
+            <button type="button" class="chip active" data-hfilter="app">تشغيلات التطبيق</button>
+            <button type="button" class="chip" data-hfilter="qoyod">قيود الإهلاك في قيود</button>
+          </div>
+
+          <div id="dep-runs-list" class="runs-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SETTINGS -->
+      <section id="tab-settings" class="tab-panel" aria-label="الإعدادات">
+        <div class="card">
+          <div class="card-header">
+            <h2>ربط حساب شركة أفق البناء والأعمار مع قيود (API)</h2>
+          </div>
+
+          <div class="connection-summary">
+            <div>
+              <span class="summary-k">الحالة الحالية:</span>
+              <strong id="settings-mode-text">—</strong>
+            </div>
+            <div>
+              <span class="summary-k">المفتاح المحفوظ:</span>
+              <code id="settings-masked-key" class="num">—</code>
+            </div>
+            <div>
+              <span class="summary-k">التخزين السحابي:</span>
+              <strong id="settings-cloud-kv">—</strong>
+            </div>
+          </div>
+
+          <form id="settings-form" class="form-grid" novalidate>
+            <div class="field field-full">
+              <label for="set-api-key">مفتاح Qoyod API الجديد (اتركه فارغاً للإبقاء على المفتاح الحالي)</label>
+              <input type="password" id="set-api-key" dir="ltr" class="input-ltr" placeholder="أدخل مفتاح API من إعدادات قيود">
+            </div>
+
+            <div class="field field-full">
+              <label for="set-api-base">رابط واجهة قيود (API Base URL)</label>
+              <input type="url" id="set-api-base" dir="ltr" class="input-ltr" value="https://api.qoyod.com/2.0">
+            </div>
+
+            <div class="field">
+              <label for="set-company-name">اسم الشركة (عربي)</label>
+              <input type="text" id="set-company-name" value="شركة أفق البناء والأعمار">
+            </div>
+
+            <div class="field">
+              <label for="set-company-en">اسم الشركة (إنجليزي)</label>
+              <input type="text" id="set-company-en" dir="ltr" class="input-ltr" value="Ofoq Al-Binaa & Al-Emar Co.">
+            </div>
+
+            <div class="field">
+              <label for="set-currency">العملة</label>
+              <input type="text" id="set-currency" value="ر.س">
+            </div>
+
+            <div class="field">
+              <label for="set-default-rate">نسبة الإهلاك السنوية الافتراضية (%)</label>
+              <input type="number" id="set-default-rate" class="input-ltr num" min="0" max="100" step="0.5" value="25">
+            </div>
+
+            <div id="settings-feedback" class="alert-box field-full" hidden></div>
+
+            <div class="field field-full btn-row">
+              <button type="button" id="btn-test-qoyod" class="btn-secondary">اختبار الاتصال بقيود</button>
+              <button type="submit" class="btn-primary">حفظ الإعدادات ومزامنة الأصول</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 4: ADMIN USERS -->
+      <section id="tab-admin" class="tab-panel" aria-label="إدارة المستخدمين">
+        <div class="card">
+          <div class="card-header">
+            <h2>إضافة / تعديل مستخدم وتوليد كود التفعيل</h2>
+          </div>
+
+          <form id="admin-user-form" class="form-grid" novalidate>
+            <input type="hidden" id="admin-edit-original-phone">
+            <div class="field">
+              <label for="admin-u-name">اسم المستخدم <span class="req">*</span></label>
+              <input type="text" id="admin-u-name" placeholder="مثال: محمد علي" required>
+            </div>
+            <div class="field">
+              <label for="admin-u-phone">رقم التليفون <span class="req">*</span></label>
+              <input type="tel" id="admin-u-phone" dir="ltr" class="input-ltr" placeholder="05xxxxxxxx / 01xxxxxxxx" required>
+            </div>
+
+            <div class="field field-full">
+              <label>الصلاحيات المسموحة:</label>
+              <div id="admin-perms-grid" class="perms-grid"></div>
+            </div>
+
+            <div id="admin-form-feedback" class="alert-box field-full" hidden></div>
+
+            <div class="field field-full btn-row">
+              <button type="submit" id="btn-admin-save-user" class="btn-primary">حفظ وتوليد كود التفعيل</button>
+              <button type="button" id="btn-admin-cancel-edit" class="btn-secondary" hidden>إلغاء التعديل</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>قائمة المستخدمين المسجّلين</h2>
+            <span class="badge badge-neutral" id="admin-users-count">0</span>
+          </div>
+          <div id="admin-users-list" class="users-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>تغيير كود دخول الأدمن الرئيسي</h2>
+          </div>
+          <form id="admin-code-form" class="form-grid" novalidate>
+            <div class="field field-full">
+              <label for="new-admin-code">كود الأدمن الجديد (4 خانات على الأقل)</label>
+              <div class="input-with-action">
+                <input type="text" id="new-admin-code" dir="ltr" class="input-ltr" placeholder="أدخل الكود الجديد">
+                <button type="submit" class="btn-secondary">تحديث الكود</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="التنقل الرئيسي">
+      <button type="button" class="nav-btn active" data-tab="assets">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2"/>
+          <path d="M3 9h18"/>
+          <path d="M9 21V9"/>
+        </svg>
+        <span>الأصول الثابتة</span>
+      </button>
+
+      <button type="button" class="nav-btn" data-tab="depreciation">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/>
+          <polyline points="17 18 23 18 23 12"/>
+        </svg>
+        <span>تشغيل الإهلاك</span>
+      </button>
+
+      <button type="button" class="nav-btn" data-tab="settings">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        <span>الإعدادات</span>
+      </button>
+
+      <button type="button" class="nav-btn" data-tab="admin">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+          <circle cx="9" cy="7" r="4"/>
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+          <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+        </svg>
+        <span>المستخدمون</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modal: Edit Asset Depreciation Profile -->
+  <div id="asset-profile-modal" class="modal-overlay" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="apm-title">تعديل إعدادات الإهلاك للأصل</h3>
+        <button type="button" class="modal-close" data-close-modal="asset-profile-modal">&times;</button>
+      </div>
+      <form id="asset-profile-form" class="form-grid" novalidate>
+        <input type="hidden" id="apm-account-id">
+        <div class="field field-full">
+          <div class="asset-mini-banner" id="apm-asset-banner"></div>
+        </div>
+
+        <div class="field">
+          <label for="apm-rate">نسبة الإهلاك السنوية (%) <span class="req">*</span></label>
+          <input type="number" id="apm-rate" class="input-ltr num" min="0" max="100" step="0.25" required>
+        </div>
+
+        <div class="field">
+          <label for="apm-salvage">قيمة الخردة (اختياري)</label>
+          <input type="number" id="apm-salvage" class="input-ltr num" min="0" step="0.01" value="0">
+        </div>
+
+        <div class="field field-full">
+          <label for="apm-expense-acc">حساب مصروف الإهلاك (الطرف المدين في القيد) <span class="req">*</span></label>
+          <select id="apm-expense-acc" required></select>
+        </div>
+
+        <div class="field field-full">
+          <label for="apm-accum-acc">حساب مجمع الإهلاك (الطرف الدائن في القيد) <span class="req">*</span></label>
+          <select id="apm-accum-acc" required></select>
+        </div>
+
+        <div class="field field-full">
+          <label class="checkbox-row">
+            <input type="checkbox" id="apm-enabled" checked>
+            <span>تضمين هذا الأصل تلقائياً عند تشغيل الإهلاك</span>
+          </label>
+        </div>
+
+        <div class="field field-full">
+          <label for="apm-notes">ملاحظات الأصل (اختياري)</label>
+          <input type="text" id="apm-notes" placeholder="مثال: إهلاك السيارات بنسبة 25% سنوياً بالقسط الثابت">
+        </div>
+
+        <div class="field field-full">
+          <div class="calc-preview-strip" id="apm-live-calc"></div>
+        </div>
+
+        <div class="field field-full btn-row">
+          <button type="submit" class="btn-primary">حفظ إعدادات الإهلاك</button>
+          <button type="button" class="btn-secondary" data-close-modal="asset-profile-modal">إلغاء</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Confirm Depreciation Run -->
+  <div id="confirm-run-modal" class="modal-overlay" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>تأكيد ترحيل قيد الإهلاك إلى قيود</h3>
+        <button type="button" class="modal-close" data-close-modal="confirm-run-modal">&times;</button>
+      </div>
+      <div id="confirm-run-body" class="modal-body-stack"></div>
+      <div class="btn-row" style="margin-top:16px">
+        <button type="button" id="btn-confirm-post-qoyod" class="btn-primary">✓ تأكيد والترحيل الفوري لقيود</button>
+        <button type="button" class="btn-secondary" data-close-modal="confirm-run-modal">تراجع</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Run Details -->
+  <div id="run-detail-modal" class="modal-overlay" hidden>
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h3 id="rdm-title">تفاصيل قيد الإهلاك</h3>
+        <button type="button" class="modal-close" data-close-modal="run-detail-modal">&times;</button>
+      </div>
+      <div id="rdm-body" class="modal-body-stack"></div>
+      <div class="btn-row" style="margin-top:16px">
+        <button type="button" id="btn-rdm-pdf" class="btn-primary">📄 تصدير سند الإهلاك PDF</button>
+        <button type="button" class="btn-secondary" data-close-modal="run-detail-modal">إغلاق</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: PDF Preview & Print -->
+  <div id="pdf-modal" class="modal-overlay" hidden>
+    <div class="modal-card modal-card-xl">
+      <div class="modal-header">
+        <h3 id="pdf-modal-title">معاينة وتصدير PDF</h3>
+        <button type="button" class="modal-close" data-close-modal="pdf-modal">&times;</button>
+      </div>
+      <div class="btn-row" style="margin-bottom:12px">
+        <button type="button" id="btn-pdf-download" class="btn-primary">⬇ تحميل ملف PDF</button>
+        <button type="button" id="btn-pdf-print" class="btn-secondary">🖨 طباعة</button>
+      </div>
+      <div class="pdf-preview-scroll">
+        <div id="pdf-sheet" class="pdf-sheet"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="/app.js?v=1.0.0"></script>
+</body>
+</html>

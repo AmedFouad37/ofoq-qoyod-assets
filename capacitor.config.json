@@ -1,0 +1,14 @@
+{
+  "appId": "com.ofoq.qoyod.assets",
+  "appName": "أفق البناء",
+  "webDir": "mobile-www",
+  "server": {
+    "androidScheme": "https",
+    "errorPath": "offline.html"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

@@ -1,0 +1,8 @@
+.env
+data/
+node_modules/
+mobile-www/
+android/
+release/
+*.log
+.vercel
