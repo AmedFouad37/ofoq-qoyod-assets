@@ -4,7 +4,7 @@
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
 const QOYOD_ORIGIN = 'https://app.qoyod.com';
-const EXT_VERSION = '1.5.3';
+const EXT_VERSION = '1.5.4';
 const DNR_RULE_ID = 9001;
 
 async function enableQoyodOriginHeaders(refererUrl) {
@@ -518,10 +518,49 @@ function extractErrorsFromResponse(bodyText) {
     return Array.from(new Set(errBlocks)).join(' — ').slice(0, 320);
   }
 
-  // 3. Fallback: strip scripts/styles and look for flash/error keywords or short body
+  // 3. Check inside <script> blocks for Rails/Toastr/Swal/Bootstrap flash error calls
+  const scriptErrors = [];
+  const scRe = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+  let scm;
+  while ((scm = scRe.exec(raw)) !== null) {
+    const js = scm[1];
+    if (!/(?:toastr|swal|error|danger|warning|flash|notify|alert|خطأ|لا يمكن|مطلوب|سابق|تاريخ|موجود)/i.test(js)) continue;
+    const callRe = /(?:toastr\.(?:error|warning)|Swal\.fire|notify|showError|flash(?:Error|Message)?)\s*\(\s*([\s\S]{1,260}?)\)/gi;
+    let cm;
+    while ((cm = callRe.exec(js)) !== null) {
+      const cleanedCall = cm[1].replace(/\s+/g, ' ').trim();
+      if (cleanedCall) scriptErrors.push(cleanedCall);
+    }
+    const arStrRe = /["']([^"'\n]{4,180}[\u0600-\u06FF][^"'\n]{0,180})["']/g;
+    let am;
+    while ((am = arStrRe.exec(js)) !== null) {
+      const s = am[1].trim();
+      if (/(?:خطأ|لا يمكن|مطلوب|موجود|مكرر|تاريخ|فترة|أصل|اهلاك|إهلاك|غير|فشل|مسجل|مرحل|صالح|حقل)/i.test(s)) {
+        scriptErrors.push(s);
+      }
+    }
+  }
+  if (scriptErrors.length) {
+    return Array.from(new Set(scriptErrors)).join(' — ').slice(0, 340);
+  }
+
+  // 4. Check element immediately around close button "×" (flash/banner message)
+  const xBannerRe = /<(?:div|p|section)\b[^>]*>[^<]{0,80}(?:&times;|×)[\s\S]{1,300}?<\/(?:div|p|section)>/gi;
+  let xm;
+  while ((xm = xBannerRe.exec(raw)) !== null) {
+    const t = stripTags(xm[0]).replace(/^[×x]\s*/, '').trim();
+    if (t && t.length > 4 && t.length < 240 && !/الأصول الثابتة الإهلاك إهلاك جديد/.test(t)) {
+      errBlocks.push(t);
+    }
+  }
+  if (errBlocks.length) {
+    return Array.from(new Set(errBlocks)).join(' — ').slice(0, 320);
+  }
+
+  // 5. Fallback: strip scripts/styles and look for flash/error keywords or short body
   const cleaned = stripTags(raw.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' '));
   if (cleaned.length <= 260) return cleaned;
-  const match = cleaned.match(/.{0,60}(?:خطأ|غير صالح|مطلوب|لا يمكن|موجود|مكرر|فشل|invalid|error|required|blank|cannot|must).{0,120}/i);
+  const match = cleaned.match(/.{0,60}(?:خطأ|غير صالح|مطلوب|لا يمكن|موجود|مكرر|فشل|تاريخ|فترة|invalid|error|required|blank|cannot|must).{0,120}/i);
   return match ? match[0].trim() : '';
 }
 
@@ -812,12 +851,16 @@ async function runSilentDepreciationJob(job, appTabId) {
 
     // If Qoyod did NOT redirect (or re-rendered the /depreciations form, or returned error/non-2xx), DO NOT claim success!
     if (!postRes.ok || !wasRedirected || hasFormAgain || (errText && !/تم|نجاح|success|created/i.test(errText))) {
-      const cleanSnippet = stripTags(
-        postText.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      ).slice(0, 220);
+      // Also capture any flash/error HTML block in raw response around "error" or "alert" or "flash" or "is_completed"
+      const rawErrSnip =
+        (postText.match(/(?:error_explanation|field_with_errors|alert-danger|toastr|flash_error|error_messages|errors)[\s\S]{0,300}/i) || [''])[0]
+          .replace(/\s+/g, ' ')
+          .slice(0, 220);
+      const isCompletedJs =
+        (html.match(/is_completed[\s\S]{0,180}/i) || [''])[0].replace(/\s+/g, ' ').slice(0, 140);
       await finish({
         ok: false,
-        message: `لم يؤكد قيود الحفظ (${postRes.status} | redirect=${wasRedirected} | url=${postFinalUrl} | title=${pageTitle})${flashText ? ` | تنبيه: ${flashText}` : errText ? ` | خطأ: ${errText}` : ''} | المرسل: [${sentSummary}]${!flashText && !errText ? ` | نص: ${cleanSnippet}` : ''}`,
+        message: `لم يؤكد قيود الحفظ (${postRes.status} | redirect=${wasRedirected})${flashText ? ` | تنبيه: ${flashText}` : ''}${errText ? ` | خطأ: ${errText}` : ''}${rawErrSnip ? ` | raw: ${rawErrSnip}` : ''}${isCompletedJs ? ` | js: ${isCompletedJs}` : ''} | المرسل: [${sentSummary}]`,
       });
       return;
     }
