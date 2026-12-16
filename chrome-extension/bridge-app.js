@@ -9,7 +9,7 @@
         {
           type: 'OFOQ_EXT_READY',
           version: cfg?.version || '1.0.0',
-          qoyodDeUrl: cfg?.qoyodDeUrl || 'https://www.qoyod.com/tenant/depreciations/new',
+          qoyodDeUrl: cfg?.qoyodDeUrl || 'https://app.qoyod.com/tenant/depreciations/new',
         },
         window.location.origin
       );

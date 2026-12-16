@@ -44,7 +44,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === 'OFOQ_GET_CONFIG') {
         const qoyodDeUrl = await getSavedDeUrl();
         const { pendingJob = null, lastResult = null } = await chrome.storage.local.get(['pendingJob', 'lastResult']);
-        sendResponse({ ok: true, version: '1.4.2', qoyodDeUrl, pendingJob, lastResult });
+        sendResponse({ ok: true, version: '1.4.3', qoyodDeUrl, pendingJob, lastResult });
         return;
       }
 
@@ -147,12 +147,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             func: (fid) => {
               const el = document.querySelector(`[data-ofoq-fid="${fid}"]`);
               if (!el) return;
-              try { el.click(); } catch {}
               try {
-                if (window.jQuery) {
-                  window.jQuery(el).trigger('click');
-                }
-              } catch {}
+                el.click();
+              } catch {
+                try {
+                  if (window.jQuery) window.jQuery(el).trigger('click');
+                } catch {}
+              }
             },
           });
         } catch {}

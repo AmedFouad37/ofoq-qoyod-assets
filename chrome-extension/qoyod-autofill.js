@@ -67,23 +67,39 @@
     fidCounter += 1;
     const fid = `ofoq-clk-${Date.now()}-${fidCounter}`;
     el.setAttribute('data-ofoq-fid', fid);
-    try { el.click(); } catch {}
     try {
       await chrome.runtime.sendMessage({ type: 'OFOQ_MAIN_CLICK', fid });
-    } catch {}
+    } catch {
+      try { el.click(); } catch {}
+    }
+  }
+
+  function isRecordedDeStep2Ready() {
+    const { form, saveBtn } = findVisibleDeForm();
+    if (!form || !saveBtn) return false;
+    const selects = Array.from(form.querySelectorAll('select'));
+    const txt = normAr(form.textContent);
+    // Recorded depreciation ("إهلاك مسجل") specifically has classification + asset + period type
+    return (
+      selects.length >= 2 ||
+      txt.includes(normAr('تصنيف الاصل')) ||
+      txt.includes(normAr('فتره الاهلاك'))
+    );
   }
 
   function collectStep1Cards() {
-    // Collect clickable Step-1 type cards (specifically excluding the top breadcrumb/wizard tabs)
     const heading = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, div, p, span')).find(
       (h) => h.children.length <= 1 && normAr(h.textContent) === normAr('اختر نوع الإهلاك') && isVisible(h)
     );
-    const scope = heading ? heading.parentElement?.parentElement || document : document;
+    const scope =
+      (heading && heading.closest('main, .content, .page-content, .card, .panel, section, .container, .container-fluid')) ||
+      document.body;
     const candidates = [];
     const seen = new Set();
 
     const pushUnique = (el, priority) => {
       if (!el || seen.has(el) || !isVisible(el)) return;
+      if (el.closest('nav, header, aside, .sidebar, .navbar, .topbar')) return;
       const t = normAr(el.textContent);
       if (t.includes(normAr('الخطوة الاولى')) || t.includes(normAr('الخطوة الثانية'))) return;
       seen.add(el);
@@ -107,7 +123,9 @@
     }
 
     // Priority 2: Icon cards inside the Step-1 section (do NOT rely on getBoundingClientRect in background tab!)
-    const mediaEls = Array.from(scope.querySelectorAll('img, svg')).filter((m) => isVisible(m));
+    const mediaEls = Array.from(scope.querySelectorAll('img, svg')).filter(
+      (m) => isVisible(m) && !m.closest('nav, header, aside, .sidebar, .navbar, .topbar')
+    );
     for (const m of mediaEls) {
       const card = m.closest('a, button, [onclick], .card, [class*="box"], [class*="type"], [class*="step"], div') || m;
       const hint = `${card.textContent} ${card.className} ${m.getAttribute('src') || ''} ${m.getAttribute('alt') || ''}`;
@@ -120,15 +138,29 @@
     return candidates;
   }
 
+  async function returnToStep1IfNeeded() {
+    const step1Tab = Array.from(document.querySelectorAll('a, button, div, span, li')).find(
+      (el) => el.children.length <= 2 && normAr(el.textContent).includes(normAr('الخطوة الاولى')) && isVisible(el)
+    );
+    if (step1Tab) {
+      await triggerMainClick(step1Tab);
+      await sleep(400);
+    }
+  }
+
   async function advanceFromStep1ToStep2() {
     const cards = collectStep1Cards();
     const tried = [];
-    for (const c of cards.slice(0, 4)) {
-      tried.push(c.text || c.el.tagName);
+    for (const c of cards.slice(0, 6)) {
+      tried.push(c.text || `${c.el.tagName}.${String(c.el.className || '').slice(0, 20)}`);
       await triggerMainClick(c.el);
       for (let i = 0; i < 6; i += 1) {
         await sleep(250);
-        if (findVisibleDeForm().form) return { ok: true, tried };
+        if (isRecordedDeStep2Ready()) return { ok: true, tried };
+      }
+      // If we clicked the OTHER Step-1 card (not "إهلاك مسجل"), go back to Step 1 and try the next card
+      if (!isStep1Visible() && !isRecordedDeStep2Ready()) {
+        await returnToStep1IfNeeded();
       }
     }
     return { ok: false, tried };
@@ -330,11 +362,12 @@
 
     const { form, saveBtn } = findVisibleDeForm();
     if (!form || !saveBtn) {
+      const diag = `url=${window.location.pathname} | title=${document.title} | forms=${document.querySelectorAll('form').length} | selects=${document.querySelectorAll('select').length} | step1=${isStep1Visible()}`;
       await chrome.runtime.sendMessage({
         type: 'OFOQ_JOB_STATUS',
         done: true,
         ok: false,
-        message: 'لم تظهر حقول الخطوة الثانية «إهلاك مسجل» في قيود بعد. تأكد أن حسابك مسجّل الدخول.',
+        message: `لم تظهر حقول الخطوة الثانية «إهلاك مسجل» في قيود بعد (${diag}).`,
       });
       return;
     }
@@ -445,16 +478,61 @@
 
     // STEP 5: Click Save ("حفظ") silently in the background!
     await reportProgress('saving', `5/5 جاري حفظ ${qoyodRef || 'DE'} في قيود...`);
+    const beforeSubmitUrl = window.location.href;
     await chrome.storage.local.set({
       pendingJob: {
         ...pendingJob,
         qoyodRef: qoyodRef || null,
         status: 'submitted',
-        submittedFromUrl: window.location.href,
+        submittedFromUrl: beforeSubmitUrl,
       },
     });
     await sleep(300);
-    saveBtn.click();
+    await triggerMainClick(saveBtn);
+
+    // Fallback monitor in case Qoyod submits via AJAX / Turbo without a full page reload
+    for (let s = 0; s < 24; s += 1) {
+      await sleep(500);
+      if (window.location.href !== beforeSubmitUrl) {
+        await chrome.runtime.sendMessage({
+          type: 'OFOQ_JOB_STATUS',
+          done: true,
+          ok: true,
+          autoSaved: true,
+          qoyodRef: qoyodRef || null,
+          message: `تم حفظ الإهلاك الرسمي (${qoyodRef || 'DE'}) في قيود بنجاح! جاري التحقق من زيادة مجمع الإهلاك والمصروف...`,
+        });
+        return;
+      }
+      const errEl = document.querySelector('.alert-danger, .error-explanation, .field_with_errors, .invalid-feedback, .parsley-errors-list li, .toast-error, .swal2-error');
+      if (errEl && isVisible(errEl) && (errEl.textContent || '').trim()) {
+        await chrome.runtime.sendMessage({
+          type: 'OFOQ_JOB_STATUS',
+          done: true,
+          ok: false,
+          message: `رسالة من قيود: ${(errEl.textContent || '').trim().slice(0, 200)}`,
+        });
+        return;
+      }
+      const okToast = document.querySelector('.alert-success, .toast-success');
+      if (okToast && isVisible(okToast) && (okToast.textContent || '').trim()) {
+        await chrome.runtime.sendMessage({
+          type: 'OFOQ_JOB_STATUS',
+          done: true,
+          ok: true,
+          autoSaved: true,
+          qoyodRef: qoyodRef || null,
+          message: `تم حفظ الإهلاك الرسمي (${qoyodRef || 'DE'}) في قيود بنجاح! جاري التحقق من زيادة مجمع الإهلاك والمصروف...`,
+        });
+        return;
+      }
+    }
+    await chrome.runtime.sendMessage({
+      type: 'OFOQ_JOB_STATUS',
+      done: true,
+      ok: false,
+      message: 'تم الضغط على «حفظ» داخل قيود ولم تستجب الصفحة خلال 12 ثانية. يرجى مراجعة الرصيد أو المحاولة مرة أخرى.',
+    });
   } finally {
     window.__ofoqAutofillRunning = false;
   }
