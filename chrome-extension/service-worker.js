@@ -4,7 +4,7 @@
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
 const QOYOD_ORIGIN = 'https://app.qoyod.com';
-const EXT_VERSION = '1.5.2';
+const EXT_VERSION = '1.5.3';
 const DNR_RULE_ID = 9001;
 
 async function enableQoyodOriginHeaders(refererUrl) {
@@ -790,28 +790,44 @@ async function runSilentDepreciationJob(job, appTabId) {
 
     const postText = await postRes.text();
     const postFinalUrl = postRes.url || form.action;
-    const redirectedAway = postFinalUrl !== finalGetUrl && !/\/depreciations\/new(?:$|\?)/i.test(postFinalUrl);
+    const wasRedirected = Boolean(postRes.redirected);
+    const hasFormAgain = /<form\b[^>]*action="[^"]*\/depreciations(?:"|\?)/i.test(postText);
     const errText = extractErrorsFromResponse(postText);
+    const sentSummary = Array.from(params.entries())
+      .filter(([k]) => k !== 'authenticity_token' && k !== 'utf8')
+      .map(([k, v]) => `${k}=${v}`)
+      .join('&');
 
-    if (!postRes.ok || (!redirectedAway && errText)) {
-      const sentSummary = Array.from(params.entries())
-        .filter(([k]) => k !== 'authenticity_token' && k !== 'utf8')
-        .map(([k, v]) => `${k}=${v}`)
-        .join('&');
+    // Check for Rails flash notices / alerts on the response page (even on 200 OK!)
+    const flashMatches = [];
+    const flashRe = /<div\b[^>]*class="[^"]*(?:alert|flash|notice|toast|swal|notification)[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
+    let flm;
+    while ((flm = flashRe.exec(postText)) !== null) {
+      const t = stripTags(flm[1]).replace(/^[×x]\s*/, '').trim();
+      if (t && t.length > 2) flashMatches.push(t);
+    }
+    const flashText = Array.from(new Set(flashMatches)).join(' — ').slice(0, 260);
+    const titleMatch = postText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const pageTitle = titleMatch ? stripTags(titleMatch[1]).slice(0, 60) : '';
+
+    // If Qoyod did NOT redirect (or re-rendered the /depreciations form, or returned error/non-2xx), DO NOT claim success!
+    if (!postRes.ok || !wasRedirected || hasFormAgain || (errText && !/تم|نجاح|success|created/i.test(errText))) {
+      const cleanSnippet = stripTags(
+        postText.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      ).slice(0, 220);
       await finish({
         ok: false,
-        message: errText
-          ? `رد قيود (${postRes.status}): ${errText} | [${sentSummary}]`
-          : `رفض قيود الحفظ (${postRes.status}) | المرسل: [${sentSummary}] | نص: ${stripTags(postText).slice(0, 160)}`,
+        message: `لم يؤكد قيود الحفظ (${postRes.status} | redirect=${wasRedirected} | url=${postFinalUrl} | title=${pageTitle})${flashText ? ` | تنبيه: ${flashText}` : errText ? ` | خطأ: ${errText}` : ''} | المرسل: [${sentSummary}]${!flashText && !errText ? ` | نص: ${cleanSnippet}` : ''}`,
       });
       return;
     }
 
-    if (!redirectedAway && /\/depreciations\/new/i.test(postFinalUrl) && postText.includes('<form')) {
-      // Returned the same /new form without explicit alert-danger
+    // Check if the redirected page is a Preview/Confirm step with an Approve/Post button
+    const confirmLinkMatch = postText.match(/<(?:a|form)\b[^>]*(?:href|action)="([^"]*(?:approve|confirm|post|complete|publish)[^"]*)"/i);
+    if (confirmLinkMatch) {
       await finish({
         ok: false,
-        message: `أعاد قيود صفحة الإهلاك بدون تأكيد الحفظ (ربما الفترة مُهلكة مسبقاً أو حقل ناقص: ${fromInput?.name || '?'}, ${toInput?.name || '?'}).`,
+        message: `قيود أنشأ مسودة (${qoyodRef || 'DE'}) ويحتاج تأكيد خطوة إضافية: url=${postFinalUrl} | confirm=${confirmLinkMatch[1]} | flash=${flashText} | [${sentSummary}]`,
       });
       return;
     }
@@ -820,7 +836,7 @@ async function runSilentDepreciationJob(job, appTabId) {
       ok: true,
       autoSaved: true,
       qoyodRef,
-      message: `✅ تم ترحيل الإهلاك الرسمي (${qoyodRef || 'DE'}) في قيود بنجاح في الخلفية! جاري التحقق من زيادة مجمع الإهلاك والمصروف...`,
+      message: `✅ تم ترحيل الإهلاك الرسمي (${qoyodRef || 'DE'}) في قيود (${postFinalUrl}${flashText ? ` — ${flashText}` : ''})! جاري التحقق من الأرصدة...`,
     });
   } catch (err) {
     await finish({
