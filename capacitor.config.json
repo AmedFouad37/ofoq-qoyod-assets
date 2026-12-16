@@ -1,14 +1,15 @@
 {
-  "appId": "com.ofoq.qoyod.assets",
-  "appName": "أفق البناء",
-  "webDir": "mobile-www",
-  "server": {
-    "androidScheme": "https",
-    "errorPath": "offline.html"
-  },
-  "plugins": {
-    "CapacitorHttp": {
-      "enabled": true
-    }
-  }
+    "appId":  "com.ofoq.qoyod.assets",
+    "webDir":  "mobile-www",
+    "appName":  "أفق البناء",
+    "server":  {
+                   "url":  "https://ofoq-qoyod-assets.vercel.app",
+                   "errorPath":  "offline.html",
+                   "androidScheme":  "https"
+               },
+    "plugins":  {
+                    "CapacitorHttp":  {
+                                          "enabled":  true
+                                      }
+                }
 }
