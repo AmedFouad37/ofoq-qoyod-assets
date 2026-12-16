@@ -4,7 +4,7 @@
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
 const QOYOD_ORIGIN = 'https://app.qoyod.com';
-const EXT_VERSION = '1.5.0';
+const EXT_VERSION = '1.5.1';
 
 function normAr(str) {
   return String(str || '')
@@ -446,21 +446,87 @@ async function fetchAssetsViaPageScripts(parsed, form, catSelect, assetSelect, c
   return { options: [], matchedUrl: null, triedUrls, bundleHints };
 }
 
-function extractErrorsFromHtml(html) {
+function extractErrorsFromResponse(bodyText) {
+  const raw = String(bodyText || '').trim();
+  if (!raw) return '';
+
+  // 1. JSON response
+  if (raw.startsWith('{') || raw.startsWith('[')) {
+    try {
+      const data = JSON.parse(raw);
+      if (typeof data === 'string') return data.slice(0, 300);
+      if (data.error) return String(data.error).slice(0, 300);
+      if (data.message) return String(data.message).slice(0, 300);
+      if (data.errors) {
+        return (typeof data.errors === 'string' ? data.errors : JSON.stringify(data.errors)).slice(0, 300);
+      }
+      return JSON.stringify(data).slice(0, 300);
+    } catch {}
+  }
+
+  // 2. HTML error blocks (Rails / Bootstrap / Parsley / Flash)
   const errBlocks = [];
   const patterns = [
-    /<div\b[^>]*class="[^"]*(?:alert-danger|error-explanation|field_with_errors|invalid-feedback|toast-error)[^"]*"[^>]*>([\s\S]*?)<\/div>/gi,
+    /<div\b[^>]*class="[^"]*(?:alert-danger|alert-error|alert\b|error-explanation|error_explanation|field_with_errors|invalid-feedback|toast-error)[^"]*"[^>]*>([\s\S]*?)<\/div>/gi,
+    /<ul\b[^>]*class="[^"]*(?:error|errors|parsley)[^"]*"[^>]*>([\s\S]*?)<\/ul>/gi,
     /<li\b[^>]*class="[^"]*(?:parsley-|error)[^"]*"[^>]*>([\s\S]*?)<\/li>/gi,
-    /<span\b[^>]*class="[^"]*(?:error|invalid-feedback|field_with_errors)[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<(?:span|p|small)\b[^>]*class="[^"]*(?:error|invalid-feedback|field_with_errors|text-danger)[^"]*"[^>]*>([\s\S]*?)<\/(?:span|p|small)>/gi,
   ];
   for (const re of patterns) {
     let m;
-    while ((m = re.exec(html)) !== null) {
+    while ((m = re.exec(raw)) !== null) {
       const t = stripTags(m[1]);
-      if (t && t.length > 2) errBlocks.push(t);
+      if (t && t.length > 2 && !/^\s*×\s*$/.test(t)) errBlocks.push(t);
     }
   }
-  return Array.from(new Set(errBlocks)).join(' — ').slice(0, 260);
+  if (errBlocks.length) {
+    return Array.from(new Set(errBlocks)).join(' — ').slice(0, 320);
+  }
+
+  // 3. Fallback: strip scripts/styles and look for flash/error keywords or short body
+  const cleaned = stripTags(raw.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' '));
+  if (cleaned.length <= 260) return cleaned;
+  const match = cleaned.match(/.{0,60}(?:خطأ|غير صالح|مطلوب|لا يمكن|موجود|مكرر|فشل|invalid|error|required|blank|cannot|must).{0,120}/i);
+  return match ? match[0].trim() : '';
+}
+
+function resolveStep1HiddenOrRadioFields(form, html, params) {
+  // Handle radio inputs (e.g. Step 1 depreciation type cards)
+  const radiosByName = new Map();
+  for (const inp of form.inputs || []) {
+    if (inp.type === 'radio' && inp.name) {
+      if (!radiosByName.has(inp.name)) radiosByName.set(inp.name, []);
+      radiosByName.get(inp.name).push(inp);
+    }
+  }
+  for (const [name, list] of radiosByName.entries()) {
+    const preferred =
+      list.find((r) => /record|depreciable|مسجل|asset/i.test(`${r.value} ${r.id} ${r.label} ${r.className}`)) ||
+      list.find((r) => 'checked' in (r.attrs || {})) ||
+      list[0];
+    if (preferred) params.set(name, preferred.value);
+  }
+
+  // Check empty hidden inputs that represent Step-1 depreciation type (e.g. depreciation[depreciation_type])
+  for (const inp of form.inputs || []) {
+    if (inp.type !== 'hidden' || !inp.name || inp.value) continue;
+    if (/type|kind|mode|entry/i.test(`${inp.name} ${inp.id}`)) {
+      // Look in page HTML/JS for what value Step 1 sets for "إهلاك مسجل" / recorded
+      const idPat = inp.id ? new RegExp(`${inp.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']?\\)?\\.val\\(["']([^"']+)["']\\)`, 'gi') : null;
+      const vals = [];
+      if (idPat) {
+        let m;
+        while ((m = idPat.exec(html)) !== null) vals.push(m[1]);
+      }
+      const dataTypeMatches = html.match(/data-(?:depreciation-)?type=["']([^"']+)["']/gi) || [];
+      for (const dm of dataTypeMatches) {
+        const mv = dm.match(/=["']([^"']+)["']/);
+        if (mv) vals.push(mv[1]);
+      }
+      const chosen = vals.find((v) => /record|depreciable|normal|asset|regular/i.test(v)) || vals[0];
+      if (chosen) params.set(inp.name, chosen);
+    }
+  }
 }
 
 async function getSavedDeUrl() {
@@ -629,7 +695,7 @@ async function runSilentDepreciationJob(job, appTabId) {
       }
     }
 
-    // Build exact POST form payload preserving all hidden fields
+    // Build exact POST form payload preserving all hidden fields & Step-1 type fields
     await progress('posting', `4/4 جاري ترحيل ${qoyodRef || 'إهلاك DE'} مباشرة في قيود (بدون فتح قيود)...`);
     const params = new URLSearchParams();
     for (const inp of form.inputs || []) {
@@ -638,6 +704,7 @@ async function runSilentDepreciationJob(job, appTabId) {
         params.set(inp.name, inp.value);
       }
     }
+    resolveStep1HiddenOrRadioFields(form, html, params);
     if (parsed.csrfToken && !params.has('authenticity_token')) {
       params.set('authenticity_token', parsed.csrfToken);
     }
@@ -681,14 +748,18 @@ async function runSilentDepreciationJob(job, appTabId) {
     const postText = await postRes.text();
     const postFinalUrl = postRes.url || form.action;
     const redirectedAway = postFinalUrl !== finalGetUrl && !/\/depreciations\/new(?:$|\?)/i.test(postFinalUrl);
-    const errText = extractErrorsFromHtml(postText);
+    const errText = extractErrorsFromResponse(postText);
 
     if (!postRes.ok || (!redirectedAway && errText)) {
+      const sentSummary = Array.from(params.entries())
+        .filter(([k]) => k !== 'authenticity_token' && k !== 'utf8')
+        .map(([k, v]) => `${k}=${v}`)
+        .join('&');
       await finish({
         ok: false,
         message: errText
-          ? `رفض قيود الحفظ: ${errText}`
-          : `لم يقبل قيود حفظ الإهلاك (الحالة ${postRes.status} — ${postFinalUrl}).`,
+          ? `رد قيود (${postRes.status}): ${errText} | [${sentSummary}]`
+          : `رفض قيود الحفظ (${postRes.status}) | المرسل: [${sentSummary}] | نص: ${stripTags(postText).slice(0, 160)}`,
       });
       return;
     }
