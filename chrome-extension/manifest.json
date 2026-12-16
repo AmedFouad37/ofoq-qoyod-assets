@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "أفق البناء — الترحيل الأوتوماتيك للإهلاك في قيود",
   "short_name": "أفق البناء قيود",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "جسر رسمي آمن لتعبئة وحفظ شاشة إهلاك الأصول الثابتة (DE) في قيود تلقائياً من تطبيق شركة أفق البناء والأعمار",
   "icons": {
     "16": "icons/icon-16.png",
@@ -21,7 +21,8 @@
   "permissions": [
     "storage",
     "tabs",
-    "scripting"
+    "scripting",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "https://ofoq-qoyod-assets.vercel.app/*",

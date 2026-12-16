@@ -4,7 +4,41 @@
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
 const QOYOD_ORIGIN = 'https://app.qoyod.com';
-const EXT_VERSION = '1.5.1';
+const EXT_VERSION = '1.5.2';
+const DNR_RULE_ID = 9001;
+
+async function enableQoyodOriginHeaders(refererUrl) {
+  if (!chrome.declarativeNetRequest?.updateSessionRules) return;
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [DNR_RULE_ID],
+      addRules: [
+        {
+          id: DNR_RULE_ID,
+          priority: 1,
+          action: {
+            type: 'modifyHeaders',
+            requestHeaders: [
+              { header: 'Origin', operation: 'set', value: QOYOD_ORIGIN },
+              { header: 'Referer', operation: 'set', value: refererUrl || DEFAULT_DE_URL },
+            ],
+          },
+          condition: {
+            urlFilter: '||app.qoyod.com/tenant/depreciations',
+            resourceTypes: ['xmlhttprequest', 'other'],
+          },
+        },
+      ],
+    });
+  } catch {}
+}
+
+async function clearQoyodOriginHeaders() {
+  if (!chrome.declarativeNetRequest?.updateSessionRules) return;
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [DNR_RULE_ID] });
+  } catch {}
+}
 
 function normAr(str) {
   return String(str || '')
@@ -238,24 +272,25 @@ function identifyFormFields(form) {
     (i) => !['hidden', 'submit', 'button', 'checkbox', 'radio'].includes(i.type)
   );
 
-  const findSel = (patterns, optionPatterns, fallbackIdx) => {
-    for (const s of selects) {
+  const findSel = (patterns, optionPatterns, fallbackIdx, exclude = []) => {
+    const pool = selects.filter((s) => !exclude.includes(s));
+    for (const s of pool) {
       const hay = normAr(`${s.label} ${s.name} ${s.id}`);
       if (patterns.some((p) => hay.includes(normAr(p)))) return s;
     }
     if (optionPatterns?.length) {
-      for (const s of selects) {
+      for (const s of pool) {
         if (s.options.some((o) => optionPatterns.some((p) => normAr(o.text).includes(normAr(p))))) {
           return s;
         }
       }
     }
-    return selects[fallbackIdx] || null;
+    return pool[0] || selects[fallbackIdx] || null;
   };
 
-  const catSelect = findSel(['تصنيف الاصل', 'classification', 'category'], ['سيارات', 'يرجى الاختيار'], 0);
-  const assetSelect = findSel(['اسم الاصل', 'asset_id', 'fixed_asset', 'product_id', 'asset'], ['جميع الاصول'], 1);
-  const periodSelect = findSel(['فتره الاهلاك', 'period', 'interval'], ['يومي', 'يومى', 'شهري', 'daily'], 2);
+  const catSelect = findSel(['تصنيف الاصل', 'asset_classification', 'classification', 'category'], ['سيارات', 'يرجى الاختيار'], 0, []);
+  const assetSelect = findSel(['اسم الاصل', 'asset_ids', 'asset_id', 'fixed_asset', 'product_id'], ['جميع الاصول'], 1, [catSelect]);
+  const periodSelect = findSel(['فتره الاهلاك', 'depreciation_run', 'period', 'interval'], ['يومي', 'يومى', 'شهري', 'daily'], 2, [catSelect, assetSelect]);
 
   const refInput =
     visibleInputs.find((i) => /^DE\d+$/i.test(i.value)) ||
@@ -717,6 +752,9 @@ async function runSilentDepreciationJob(job, appTabId) {
     if (assetSelect?.name && pickedAsset) {
       params.set(assetSelect.name, pickedAsset.value);
     }
+    if (pickedAsset?.value && job.runMode === 'single' && params.has('asset_ids') && !params.get('asset_ids')) {
+      params.set('asset_ids', pickedAsset.value);
+    }
     if (periodSelect?.name && pickedPeriod) {
       params.set(periodSelect.name, pickedPeriod.value);
     }
@@ -732,18 +770,23 @@ async function runSilentDepreciationJob(job, appTabId) {
       params.set(submitInput.name, submitInput.value || 'حفظ');
     }
 
-    const postRes = await fetch(form.action, {
-      method: form.method === 'GET' ? 'GET' : 'POST',
-      credentials: 'include',
-      redirect: 'follow',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        'X-CSRF-Token': parsed.csrfToken || '',
-        Referer: finalGetUrl,
-        Accept: 'text/html,application/xhtml+xml,application/json,*/*',
-      },
-      body: params.toString(),
-    });
+    await enableQoyodOriginHeaders(finalGetUrl);
+    let postRes;
+    try {
+      postRes = await fetch(form.action, {
+        method: form.method === 'GET' ? 'GET' : 'POST',
+        credentials: 'include',
+        redirect: 'follow',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-CSRF-Token': parsed.csrfToken || '',
+          Accept: 'text/html,application/xhtml+xml,application/json,*/*',
+        },
+        body: params.toString(),
+      });
+    } finally {
+      await clearQoyodOriginHeaders();
+    }
 
     const postText = await postRes.text();
     const postFinalUrl = postRes.url || form.action;
