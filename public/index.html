@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=1.1.0">
+  <link rel="stylesheet" href="/styles.css?v=1.2.0">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
 </head>
 <body>
@@ -72,6 +72,15 @@
         </div>
         <div class="header-actions">
           <span id="mode-badge" class="status-pill status-demo" title="حالة الاتصال بقيود">جاري الاتصال...</span>
+          <button type="button" id="btn-open-share" class="icon-btn" title="إرسال ومشاركة التطبيق للهواتف والأجهزة للتثبيت" aria-label="إرسال ومشاركة التطبيق للتثبيت">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="18" cy="5" r="3"/>
+              <circle cx="6" cy="12" r="3"/>
+              <circle cx="18" cy="19" r="3"/>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+            </svg>
+          </button>
           <button type="button" id="btn-sync-accounts" class="icon-btn" title="تحديث الأرصدة من قيود" aria-label="تحديث الأرصدة من قيود">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="23 4 23 10 17 10"/>
@@ -601,8 +610,75 @@
     </div>
   </div>
 
+  <!-- Modal: Share & Install App on Phones & PCs -->
+  <div id="share-modal" class="modal-overlay" hidden>
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h3>إرسال وتثبيت التطبيق على الهواتف والأجهزة</h3>
+        <button type="button" class="modal-close" data-close-modal="share-modal">&times;</button>
+      </div>
+      <div class="modal-body-stack">
+        <div class="share-brand-strip">
+          <img src="/icons/logo.png" alt="شعار شركة أفق البناء والأعمار" width="52" height="52">
+          <div>
+            <strong id="share-company-title">شركة أفق البناء والأعمار — الأصول والإهلاك</strong>
+            <span style="display:block;font-size:12.5px;color:#667b90">يُثبّت كتطبيق مستقل على أندرويد (APK أو PWA) وآيفون وكمبيوتر</span>
+          </div>
+        </div>
+
+        <button type="button" id="btn-install-pwa" class="btn-gold btn-lg" hidden>
+          📲 تثبيت أيقونة التطبيق على هذا الجهاز الآن
+        </button>
+
+        <div class="share-qr-box">
+          <img id="share-qr-img" alt="رمز QR لتثبيت التطبيق على الهاتف" width="176" height="176">
+          <span>وجّه كاميرا الهاتف على الرمز لفتح صفحة التثبيت فوراً</span>
+        </div>
+
+        <div class="field field-full">
+          <label for="share-install-url">رابط صفحة التثبيت السريع (لجميع الهواتف والأجهزة)</label>
+          <div class="input-with-action">
+            <input type="url" id="share-install-url" dir="ltr" class="input-ltr" readonly>
+            <button type="button" id="btn-copy-install-url" class="btn-secondary btn-sm">نسخ</button>
+          </div>
+        </div>
+
+        <div class="field field-full">
+          <label for="share-apk-url">رابط تحميل ملف الأندرويد المباشر (APK)</label>
+          <div class="input-with-action">
+            <input type="url" id="share-apk-url" dir="ltr" class="input-ltr" readonly>
+            <button type="button" id="btn-copy-apk-url" class="btn-secondary btn-sm">نسخ</button>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button type="button" id="btn-share-whatsapp" class="btn-primary" style="flex:1">💬 إرسال رابط التثبيت واتساب</button>
+          <button type="button" id="btn-share-native" class="btn-secondary" style="flex:1">📤 مشاركة سريعة</button>
+        </div>
+
+        <div class="btn-row">
+          <a id="btn-download-apk-direct" class="btn-secondary" style="flex:1;text-decoration:none" href="/download/ofoq-assets-qoyod.apk" download="ofoq-assets-qoyod.apk">
+            📱 تحميل ملف أندرويد (APK)
+          </a>
+          <button type="button" id="btn-download-pc-shortcut" class="btn-secondary" style="flex:1">
+            💻 تنزيل اختصار للكمبيوتر (.url)
+          </button>
+        </div>
+
+        <div class="share-steps-box">
+          <strong>طريقة التثبيت على هواتف الموظفين:</strong>
+          <ol>
+            <li><strong>أندرويد (الأسهل):</strong> اضغط رابط تحميل ملف <strong>APK</strong> وثبّته مباشرة، أو افتح الرابط في Chrome واضغط <strong>⋮ &larr; تثبيت التطبيق</strong>.</li>
+            <li><strong>آيفون (Safari):</strong> افتح رابط التطبيق في Safari &larr; اضغط زر <strong>المشاركة</strong> بالأسفل &larr; اختر <strong>إضافة إلى الشاشة الرئيسية</strong>.</li>
+            <li><strong>الكمبيوتر:</strong> افتح الرابط أو نزّل ملف الاختصار <strong>(.url)</strong> على سطح المكتب.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="/app.js?v=1.1.0"></script>
+  <script type="module" src="/app.js?v=1.2.0"></script>
 </body>
 </html>

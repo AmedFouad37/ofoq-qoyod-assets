@@ -36,6 +36,7 @@ const state = {
   pendingConfirmPlan: null,
   activeRunDetail: null,
   pdfFilename: 'ofoq-report.pdf',
+  deferredInstallPrompt: null,
   sessionCheckTimer: null,
   previewTimer: null,
 };
@@ -1244,6 +1245,71 @@ function renderAdminUsersList() {
     .join('');
 }
 
+// ---------- SHARE & INSTALL APP MODAL ----------
+const DEFAULT_CLOUD_ORIGIN = 'https://ofoq-qoyod-assets.vercel.app';
+
+function getShareBaseOrigin() {
+  const origin = window.location.origin || '';
+  if (origin.startsWith('https://') && !origin.includes('localhost') && !origin.includes('127.0.0.1')) {
+    return origin.replace(/\/+$/, '');
+  }
+  return DEFAULT_CLOUD_ORIGIN;
+}
+
+function getShareUrls() {
+  const base = getShareBaseOrigin();
+  return {
+    appUrl: `${base}/`,
+    installUrl: `${base}/install.html`,
+    apkUrl: `${base}/download/ofoq-assets-qoyod.apk`,
+  };
+}
+
+function buildShareMessageText() {
+  const { appUrl, installUrl, apkUrl } = getShareUrls();
+  return [
+    `*تطبيق ${companyName()} — كشف الأصول القابلة للإهلاك وتشغيل الإهلاك*`,
+    '',
+    '📲 *صفحة التثبيت السريع (لأندرويد وآيفون وكمبيوتر):*',
+    installUrl,
+    '',
+    '📱 *تحميل تطبيق الأندرويد مباشرة (APK):*',
+    apkUrl,
+    '',
+    '🌐 *رابط فتح التطبيق مباشرة:*',
+    appUrl,
+    '',
+    'بعد التثبيت افتح التطبيق وأدخل اسمك ورقم تليفونك وكود التفعيل للدخول.',
+  ].join('\n');
+}
+
+function openShareModal() {
+  const { installUrl, apkUrl } = getShareUrls();
+  $('share-company-title').textContent = `${companyName()} — الأصول والإهلاك`;
+  $('share-install-url').value = installUrl;
+  $('share-apk-url').value = apkUrl;
+  $('btn-download-apk-direct').href = apkUrl;
+  $('share-qr-img').src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=${encodeURIComponent(installUrl)}`;
+  $('btn-install-pwa').hidden = !state.deferredInstallPrompt;
+  $('share-modal').hidden = false;
+}
+
+function downloadPcUrlShortcut() {
+  const { appUrl } = getShareUrls();
+  const content = `[InternetShortcut]\r\nURL=${appUrl}\r\n`;
+  const blob = new Blob([content], { type: 'application/internet-shortcut;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'أفق-البناء-الأصول-والإهلاك.url';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(a.href);
+    a.remove();
+  }, 500);
+  showToast('تم تنزيل اختصار الكمبيوتر (.url) ✓');
+}
+
 // ---------- EVENT BINDING ----------
 function bindEvents() {
   $('login-form').addEventListener('submit', async (e) => {
@@ -1305,6 +1371,78 @@ function bindEvents() {
   });
 
   $('btn-sync-accounts').addEventListener('click', () => loadFixedAssets(true));
+  $('btn-open-share').addEventListener('click', openShareModal);
+
+  $('btn-copy-install-url').addEventListener('click', async () => {
+    const url = $('share-install-url').value;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('تم نسخ رابط التثبيت ✓');
+    } catch {
+      showToast(url);
+    }
+  });
+
+  $('btn-copy-apk-url').addEventListener('click', async () => {
+    const url = $('share-apk-url').value;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('تم نسخ رابط ملف الأندرويد APK ✓');
+    } catch {
+      showToast(url);
+    }
+  });
+
+  $('btn-share-whatsapp').addEventListener('click', () => {
+    const text = buildShareMessageText();
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+  });
+
+  $('btn-share-native').addEventListener('click', async () => {
+    const { installUrl } = getShareUrls();
+    const text = buildShareMessageText();
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `${companyName()} — الأصول والإهلاك`,
+          text,
+          url: installUrl,
+        });
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('تم نسخ رسالة التثبيت والروابط — الصقها في أي تطبيق للمشاركة ✓');
+    } catch {
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    }
+  });
+
+  $('btn-download-pc-shortcut').addEventListener('click', downloadPcUrlShortcut);
+
+  $('btn-install-pwa').addEventListener('click', async () => {
+    if (!state.deferredInstallPrompt) return;
+    state.deferredInstallPrompt.prompt();
+    try {
+      const choice = await state.deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        showToast('جاري تثبيت أيقونة التطبيق على جهازك ✓');
+      }
+    } catch {}
+    state.deferredInstallPrompt = null;
+    $('btn-install-pwa').hidden = true;
+  });
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    const btn = $('btn-install-pwa');
+    if (btn) btn.hidden = false;
+  });
+
   $('btn-refresh-assets').addEventListener('click', () => loadFixedAssets(true));
   $('btn-export-assets-pdf').addEventListener('click', exportFixedAssetsPdf);
 

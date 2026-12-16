@@ -1026,6 +1026,55 @@ button, input, select, textarea {
 .pdf-head h2 { margin: 0; font-size: 18px; color: #0f2942; }
 .pdf-head p { margin: 2px 0 0; font-size: 12.5px; color: #667b90; }
 
+/* Share & Install Modal */
+.share-brand-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-sm);
+}
+.share-brand-strip img {
+  border-radius: 12px;
+  border: 1.5px solid var(--gold);
+  flex-shrink: 0;
+}
+.share-qr-box {
+  text-align: center;
+  padding: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.share-qr-box img {
+  display: block;
+  margin: 0 auto 8px;
+  border-radius: 10px;
+  background: #fff;
+  padding: 6px;
+  border: 1px solid var(--border);
+}
+.share-qr-box span {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+.share-steps-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 11px 13px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+.share-steps-box ol {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  line-height: 1.75;
+}
+
 /* Toast */
 .toast {
   position: fixed;

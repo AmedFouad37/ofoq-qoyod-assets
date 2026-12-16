@@ -406,6 +406,12 @@ export function deleteManagedUser(phone) {
 export function buildUserCodeWhatsAppUrl(user, companyName = 'شركة أفق البناء والأعمار') {
   const waPhone = toWhatsAppPhone(user.phone);
   const enabledNames = PERM_LABELS.filter((p) => user.mask & p.bit).map((p) => `• ${p.label}`);
+  const origin =
+    typeof window !== 'undefined' &&
+    window.location?.origin?.startsWith('https://') &&
+    !window.location.origin.includes('localhost')
+      ? window.location.origin.replace(/\/+$/, '')
+      : 'https://ofoq-qoyod-assets.vercel.app';
   const msg = [
     `*تفعيل تطبيق الأصول والإهلاك — ${companyName}*`,
     `مرحباً *${user.name}*،`,
@@ -417,6 +423,12 @@ export function buildUserCodeWhatsAppUrl(user, companyName = 'شركة أفق ا
     '',
     '*الصلاحيات المتاحة لك:*',
     ...enabledNames,
+    '',
+    '📲 *رابط تثبيت التطبيق (أندرويد / آيفون / كمبيوتر):*',
+    `${origin}/install.html`,
+    '',
+    '📱 *تحميل ملف الأندرويد مباشرة (APK):*',
+    `${origin}/download/ofoq-assets-qoyod.apk`,
     '',
     'افتح التطبيق وأدخل اسمك ورقم تليفونك وكود التفعيل للدخول مباشرة.',
   ].join('\n');

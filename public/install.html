@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f2942">
+  <title>تثبيت تطبيق شركة أفق البناء والأعمار — الأصول والإهلاك</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif;
+      background: linear-gradient(155deg, #0f2942 0%, #193f63 55%, #0c2136 100%);
+      color: #0f2942;
+      display: grid;
+      place-items: center;
+      padding: 18px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: #ffffff;
+      border-radius: 24px;
+      padding: 26px 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.34);
+      border-top: 4px solid #c88a2b;
+      text-align: center;
+    }
+    .logo {
+      width: 84px;
+      height: 84px;
+      border-radius: 20px;
+      border: 2.5px solid #c88a2b;
+      box-shadow: 0 10px 24px rgba(15, 41, 66, 0.24);
+      margin-bottom: 12px;
+    }
+    h1 { margin: 0 0 4px; font-size: 20px; font-weight: 800; color: #0f2942; }
+    .sub { margin: 0 0 18px; font-size: 13.5px; color: #667b90; }
+    .actions { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 14px;
+      font-size: 15px;
+      font-weight: 800;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .btn-apk {
+      background: linear-gradient(135deg, #c88a2b 0%, #dda242 100%);
+      color: #0f2942;
+      box-shadow: 0 8px 20px rgba(200, 138, 43, 0.3);
+    }
+    .btn-open {
+      background: linear-gradient(135deg, #0f2942 0%, #1a4166 100%);
+      color: #ffffff;
+    }
+    .btn-pwa {
+      background: #e8f5ee;
+      color: #146c43;
+      border: 1.5px solid #a6d8be;
+    }
+    .steps {
+      text-align: right;
+      background: #f8fafc;
+      border: 1px solid #dce3ec;
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-size: 12.5px;
+      color: #3d5268;
+      line-height: 1.75;
+    }
+    .steps strong { color: #0f2942; }
+    .steps ol { margin: 6px 0 0; padding-inline-start: 18px; }
+    .badge-row {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .pill {
+      background: #eaf1f8;
+      color: #0f2942;
+      border: 1px solid #bfd2e6;
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img class="logo" src="/icons/logo.png" alt="شعار شركة أفق البناء والأعمار">
+    <h1>شركة أفق البناء والأعمار</h1>
+    <p class="sub">تطبيق كشف الأصول القابلة للإهلاك وتشغيل الإهلاك — ربط قيود</p>
+
+    <div class="badge-row">
+      <span class="pill">أندرويد APK</span>
+      <span class="pill">آيفون iOS</span>
+      <span class="pill">كمبيوتر</span>
+      <span class="pill">تحديث تلقائي</span>
+    </div>
+
+    <div class="actions">
+      <a class="btn btn-apk" href="/download/ofoq-assets-qoyod.apk" download="ofoq-assets-qoyod.apk">
+        📱 تحميل وتثبيت تطبيق الأندرويد (APK)
+      </a>
+      <button type="button" id="btn-install-pwa-page" class="btn btn-pwa" hidden>
+        📲 تثبيت أيقونة التطبيق مباشرة على الجهاز
+      </button>
+      <a class="btn btn-open" href="/">
+        🌐 فتح التطبيق الآن (آيفون / متصفح / كمبيوتر)
+      </a>
+    </div>
+
+    <div class="steps">
+      <strong>خطوات التثبيت السريعة:</strong>
+      <ol>
+        <li><strong>هواتف أندرويد:</strong> اضغط زر <strong>تحميل تطبيق الأندرويد (APK)</strong> بالأعلى، ثم افتح الملف واضغط <strong>تثبيت</strong> (قد يطلب السماح بالتثبيت من المتصفح أول مرة).</li>
+        <li><strong>هواتف آيفون (Safari):</strong> اضغط <strong>فتح التطبيق الآن</strong> ثم اضغط زر <strong>المشاركة</strong> أسفل الشاشة واختر <strong>إضافة إلى الشاشة الرئيسية</strong>.</li>
+        <li><strong>تسجيل الدخول:</strong> بعد فتح التطبيق أدخل الاسم ورقم التليفون وكود التفعيل المُرسَل لك من الأدمن.</li>
+      </ol>
+    </div>
+  </div>
+
+  <script>
+    let deferredPrompt = null;
+    const pwaBtn = document.getElementById('btn-install-pwa-page');
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      pwaBtn.hidden = false;
+    });
+    pwaBtn.addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      try { await deferredPrompt.userChoice; } catch {}
+      deferredPrompt = null;
+      pwaBtn.hidden = true;
+    });
+  </script>
+</body>
+</html>

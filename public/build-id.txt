@@ -1,1 +1,1 @@
-1.1.0-ofoq-assets-fleet
+1.2.0-ofoq-share-install
