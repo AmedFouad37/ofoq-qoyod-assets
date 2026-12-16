@@ -38,12 +38,17 @@
     } catch {}
   }
 
+  // Works reliably EVEN in a silent background tab (active: false) where getBoundingClientRect() is 0x0!
   function isVisible(el) {
-    if (!el) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    if (!el || el.nodeType !== 1) return false;
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      if (cur.hidden) return false;
+      const st = window.getComputedStyle(cur);
+      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+      cur = cur.parentElement;
+    }
+    return true;
   }
 
   function isStep1Visible() {
@@ -101,14 +106,10 @@
       }
     }
 
-    // Priority 2: Big icon cards directly inside the Step-1 section (Car-$ card vs Box card)
-    const mediaEls = Array.from(scope.querySelectorAll('img, svg')).filter((m) => {
-      if (!isVisible(m)) return false;
-      const r = m.getBoundingClientRect();
-      return r.width >= 60 && r.height >= 60;
-    });
+    // Priority 2: Icon cards inside the Step-1 section (do NOT rely on getBoundingClientRect in background tab!)
+    const mediaEls = Array.from(scope.querySelectorAll('img, svg')).filter((m) => isVisible(m));
     for (const m of mediaEls) {
-      const card = m.closest('a, button, [onclick], .card, div') || m;
+      const card = m.closest('a, button, [onclick], .card, [class*="box"], [class*="type"], [class*="step"], div') || m;
       const hint = `${card.textContent} ${card.className} ${m.getAttribute('src') || ''} ${m.getAttribute('alt') || ''}`;
       const isCarOrRecorded = /record|car|vehicle|مسجل|depreciable/i.test(hint);
       pushUnique(card, isCarOrRecorded ? 2 : 3);
@@ -303,7 +304,12 @@
     }
 
     await reportProgress('opened', '1/5 تم فتح شاشة الإهلاك في الخلفية...');
-    await sleep(700);
+
+    // Wait up to 5 seconds for either Step 1 or Step 2 to finish rendering in the background tab
+    for (let w = 0; w < 15; w += 1) {
+      if (isStep1Visible() || findVisibleDeForm().form) break;
+      await sleep(350);
+    }
 
     // STEP 1: If Step 1 ("اختر نوع الإهلاك") is visible, click the "إهلاك مسجل" card via MAIN-world jQuery + native click!
     let step1Debug = [];

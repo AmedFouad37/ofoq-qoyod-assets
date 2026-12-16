@@ -44,7 +44,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === 'OFOQ_GET_CONFIG') {
         const qoyodDeUrl = await getSavedDeUrl();
         const { pendingJob = null, lastResult = null } = await chrome.storage.local.get(['pendingJob', 'lastResult']);
-        sendResponse({ ok: true, version: '1.4.1', qoyodDeUrl, pendingJob, lastResult });
+        sendResponse({ ok: true, version: '1.4.2', qoyodDeUrl, pendingJob, lastResult });
         return;
       }
 
