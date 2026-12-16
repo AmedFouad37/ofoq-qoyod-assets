@@ -1,11 +1,12 @@
-// Ofoq Al-Binaa — Manifest V3 Background Service Worker v1.2.0
-// Auto-injects bridge into already-open app tabs on install/reload and orchestrates Qoyod DE screen automation
+// Ofoq Al-Binaa — Manifest V3 Background Service Worker v1.4.0
+// Runs Qoyod DE screen silently in a background tab (active: false) so the user never leaves Ofoq App!
 
-const DEFAULT_DE_URL = 'https://www.qoyod.com/tenant/fixed_assets';
+const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
 
 async function getSavedDeUrl() {
   const { qoyodDeUrl } = await chrome.storage.local.get('qoyodDeUrl');
-  return qoyodDeUrl || '';
+  if (qoyodDeUrl && /app\.qoyod\.com.*depreciat/i.test(qoyodDeUrl)) return qoyodDeUrl;
+  return DEFAULT_DE_URL;
 }
 
 async function notifyAppTab(appTabId, message) {
@@ -41,9 +42,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
       if (msg.type === 'OFOQ_GET_CONFIG') {
-        const qoyodDeUrl = (await getSavedDeUrl()) || DEFAULT_DE_URL;
+        const qoyodDeUrl = await getSavedDeUrl();
         const { pendingJob = null, lastResult = null } = await chrome.storage.local.get(['pendingJob', 'lastResult']);
-        sendResponse({ ok: true, version: '1.3.1', qoyodDeUrl, pendingJob, lastResult });
+        sendResponse({ ok: true, version: '1.4.0', qoyodDeUrl, pendingJob, lastResult });
         return;
       }
 
@@ -55,63 +56,48 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       if (msg.type === 'OFOQ_START_JOB') {
+        const targetUrl = await getSavedDeUrl();
+        const appTabId = sender.tab?.id || null;
+        const appWindowId = sender.tab?.windowId || null;
+
+        // Open a fresh SILENT background tab (active: false) so Qoyod NEVER steals focus from Ofoq App!
+        const createOpts = { url: targetUrl, active: false };
+        if (appWindowId) createOpts.windowId = appWindowId;
+        const bgTab = await chrome.tabs.create(createOpts);
+
         const job = {
           ...(msg.job || {}),
           id: `job-${Date.now()}`,
           createdAt: Date.now(),
           status: 'pending',
-          appTabId: sender.tab?.id || null,
+          appTabId,
+          qoyodTabId: bgTab.id,
+          createdBgTab: true,
         };
-
-        const savedUrl = await getSavedDeUrl();
-        const qoyodTabs = await chrome.tabs.query({ url: ['https://www.qoyod.com/*', 'https://*.qoyod.com/*'] });
-
-        // Prefer an already-open Qoyod tab that is on a depreciation/new page!
-        const deTab = qoyodTabs.find((t) => /depreciat/i.test(t.url || ''));
-        const existingQoyodTab = deTab || qoyodTabs[0] || null;
-
         await chrome.storage.local.set({ pendingJob: job, lastResult: null });
 
-        let targetTab;
-        if (deTab && /new/i.test(deTab.url || '')) {
-          // Already on Qoyod "إهلاك جديد" screen -> focus and run immediately without reloading away!
-          targetTab = await chrome.tabs.update(deTab.id, { active: true });
-          job.qoyodTabId = targetTab.id;
-          await chrome.storage.local.set({ pendingJob: job });
-          try {
-            await chrome.scripting.executeScript({ target: { tabId: targetTab.id }, files: ['qoyod-autofill.js'] });
-          } catch {}
-        } else if (existingQoyodTab) {
-          // If we already learned the exact DE URL, jump there; otherwise focus existing Qoyod tab & let content script navigate via sidebar!
-          if (savedUrl && /depreciat/i.test(savedUrl)) {
-            targetTab = await chrome.tabs.update(existingQoyodTab.id, { url: savedUrl, active: true });
-          } else {
-            targetTab = await chrome.tabs.update(existingQoyodTab.id, { active: true });
-            job.qoyodTabId = targetTab.id;
-            await chrome.storage.local.set({ pendingJob: job });
-            try {
-              await chrome.scripting.executeScript({ target: { tabId: targetTab.id }, files: ['qoyod-autofill.js'] });
-            } catch {}
-          }
-        } else {
-          const openUrl = savedUrl || (job.qoyodUrl && job.qoyodUrl.startsWith('https://') ? job.qoyodUrl : DEFAULT_DE_URL);
-          targetTab = await chrome.tabs.create({ url: openUrl, active: true });
-        }
+        sendResponse({ ok: true, jobId: job.id, qoyodTabId: bgTab.id, targetUrl, silent: true });
+        return;
+      }
 
-        job.qoyodTabId = targetTab.id;
-        await chrome.storage.local.set({ pendingJob: job });
-        if (targetTab.windowId) {
+      if (msg.type === 'OFOQ_SHOW_BG_TAB') {
+        const { pendingJob } = await chrome.storage.local.get('pendingJob');
+        const qTabId = pendingJob?.qoyodTabId;
+        if (qTabId) {
           try {
-            await chrome.windows.update(targetTab.windowId, { focused: true });
+            const t = await chrome.tabs.update(qTabId, { active: true });
+            if (t?.windowId) await chrome.windows.update(t.windowId, { focused: true });
           } catch {}
         }
-        sendResponse({ ok: true, jobId: job.id, qoyodTabId: targetTab.id, targetUrl: targetTab.url || savedUrl || DEFAULT_DE_URL });
+        sendResponse({ ok: true });
         return;
       }
 
       if (msg.type === 'OFOQ_JOB_STATUS') {
         const { pendingJob } = await chrome.storage.local.get('pendingJob');
         const appTabId = pendingJob?.appTabId || null;
+        const qTabId = pendingJob?.qoyodTabId || sender.tab?.id || null;
+        const createdBgTab = Boolean(pendingJob?.createdBgTab);
 
         if (msg.done) {
           const result = {
@@ -120,17 +106,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             qoyodRef: msg.qoyodRef || null,
             message: msg.message || '',
             autoSaved: Boolean(msg.autoSaved),
+            needsLogin: Boolean(msg.needsLogin),
+            debugOptions: msg.debugOptions || null,
             finishedAt: Date.now(),
           };
           await chrome.storage.local.set({ pendingJob: null, lastResult: result });
           await notifyAppTab(appTabId, { type: 'OFOQ_EXT_JOB_DONE', result });
 
-          if (msg.ok && msg.returnToApp && appTabId) {
+          // Close our silent background Qoyod tab automatically upon success!
+          if (msg.ok && createdBgTab && qTabId) {
+            setTimeout(async () => {
+              try {
+                await chrome.tabs.remove(qTabId);
+              } catch {}
+            }, 600);
+          } else if (msg.needsLogin && qTabId) {
+            // Only bring tab forward if user needs to sign into Qoyod
             try {
-              const appTab = await chrome.tabs.update(appTabId, { active: true });
-              if (appTab?.windowId) {
-                await chrome.windows.update(appTab.windowId, { focused: true });
-              }
+              const t = await chrome.tabs.update(qTabId, { active: true });
+              if (t?.windowId) await chrome.windows.update(t.windowId, { focused: true });
             } catch {}
           }
         } else {
@@ -154,6 +148,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               const el = document.querySelector(`[data-ofoq-fid="${fid}"]`);
               if (!el) return;
               try {
+                el.value = val;
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
                 if (window.jQuery) {
                   const $el = window.jQuery(el);
                   $el.val(val);
@@ -176,10 +173,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === 'OFOQ_CANCEL_JOB') {
         const { pendingJob } = await chrome.storage.local.get('pendingJob');
         const appTabId = pendingJob?.appTabId || null;
+        const qTabId = pendingJob?.qoyodTabId || null;
         await chrome.storage.local.set({ pendingJob: null });
+        if (pendingJob?.createdBgTab && qTabId) {
+          try { await chrome.tabs.remove(qTabId); } catch {}
+        }
         await notifyAppTab(appTabId, {
           type: 'OFOQ_EXT_JOB_DONE',
-          result: { ok: false, cancelled: true, message: 'تم إلغاء التنفيذ التلقائي.' },
+          result: { ok: false, cancelled: true, message: 'تم إلغاء التنفيذ.' },
         });
         sendResponse({ ok: true });
         return;

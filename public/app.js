@@ -1808,7 +1808,7 @@ function bindEvents() {
         }
       } else if (fb) {
         fb.className = 'alert-box alert-success';
-        fb.textContent = `⚡ تم فتح تبويب قيود (${data.targetUrl || 'qoyod.com'}) — جاري تعبئة وحفظ الإهلاك...`;
+        fb.textContent = '⚡ جاري تنفيذ الإهلاك في الخلفية خطوة بخطوة (بدون إظهار شاشة قيود)...';
         fb.hidden = false;
       }
       return;
@@ -1818,7 +1818,7 @@ function bindEvents() {
       const fb = $('qoyod-verify-feedback');
       if (fb) {
         fb.className = 'alert-box alert-success';
-        fb.textContent = `⚡ ${data.message || 'جاري التنفيذ في قيود...'}`;
+        fb.textContent = `⚡ ${data.message || 'جاري التنفيذ في الخلفية...'}`;
         fb.hidden = false;
       }
       return;
@@ -1829,15 +1829,19 @@ function bindEvents() {
       const fb = $('qoyod-verify-feedback');
       if (r.ok) {
         if (r.qoyodRef && $('qoyod-de-ref')) $('qoyod-de-ref').value = r.qoyodRef;
-        showToast(r.message || 'تم الحفظ في شاشة قيود بنجاح! جاري مزامنة الأرصدة...', 4000);
-        // Automatically verify live Qoyod balance jump & advance next due month!
+        if (fb) {
+          fb.className = 'alert-box alert-success';
+          fb.textContent = r.message || '✅ تم الحفظ في شاشة قيود! جاري تأكيد زيادة مجمع الإهلاك والمصروف...';
+          fb.hidden = false;
+        }
+        showToast(r.message || 'تم الحفظ في قيود! جاري مزامنة الأرصدة...', 4500);
         setTimeout(() => {
           if (state.pendingConfirmPlan) executePendingDepreciationRun();
           else loadFixedAssets(true);
-        }, 900);
+        }, 1800);
       } else if (fb && !r.cancelled) {
         fb.className = 'alert-box alert-warning';
-        fb.textContent = r.message || 'يرجى مراجعة شاشة قيود.';
+        fb.textContent = r.message || 'تعذر إكمال الترحيل التلقائي.';
         fb.hidden = false;
       }
     }
