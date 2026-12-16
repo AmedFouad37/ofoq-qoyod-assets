@@ -72,6 +72,7 @@
         </div>
         <div class="header-actions">
           <span id="mode-badge" class="status-pill status-demo" title="حالة الاتصال بقيود">جاري الاتصال...</span>
+          <span id="ext-status-badge" class="status-pill status-demo" title="حالة إضافة الترحيل الأوتوماتيك في قيود" style="cursor:pointer">جسر DE</span>
           <button type="button" id="btn-open-share" class="icon-btn" title="إرسال ومشاركة التطبيق للهواتف والأجهزة للتثبيت" aria-label="إرسال ومشاركة التطبيق للتثبيت">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="18" cy="5" r="3"/>
@@ -289,37 +290,18 @@
 
           <div class="je-preview-box">
             <div class="je-preview-header">
-              <strong>الأثر المحاسبي المتوقع بعد الحفظ في شاشة «إهلاك جديد» بقيود</strong>
-              <span class="badge badge-success">إهلاك قيود الرسمي (DE) ✓</span>
+              <strong>ملخص أمر شاشة «إهلاك جديد (DE)» في قيود (بدون قيد يدوي)</strong>
+              <span class="badge badge-success">شاشة الأصول والإهلاك ✓</span>
             </div>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>الحساب في قيود</th>
-                    <th>الطرف</th>
-                    <th>مدين (Debit)</th>
-                    <th>دائن (Credit)</th>
-                  </tr>
-                </thead>
-                <tbody id="dep-je-tbody"></tbody>
-                <tfoot>
-                  <tr class="total-row">
-                    <td colspan="2">الإجمالي المتوقع</td>
-                    <td class="num" id="dep-je-total-debit">0.00</td>
-                    <td class="num" id="dep-je-total-credit">0.00</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
+            <div id="dep-de-summary-grid" class="qoyod-guide-grid"></div>
           </div>
 
           <div class="run-cta-wrap">
             <button type="button" id="btn-execute-depreciation" class="btn-primary btn-lg" disabled>
-              ▶ عرض ملخص الأمر والترحيل إلى قيود
+              ▶ عرض ملخص الأمر والترحيل في شاشة إهلاك قيود (DE)
             </button>
             <p class="helper-note">
-              اضغط لعرض <strong>ملخص أمر الترحيل</strong> ومراجعته ثم تأكيد الترحيل المباشر إلى حسابك في قيود.
+              اضغط لعرض <strong>ملخص أمر الإهلاك</strong> ثم تشغيل الترحيل الأوتوماتيك في شاشة <strong>الأصول الثابتة ← الإهلاك (DE)</strong> بقيود.
             </p>
           </div>
         </div>
@@ -579,40 +561,40 @@
       <div class="qoyod-verify-panel">
         <div id="qoyod-verify-feedback" class="alert-box" hidden></div>
 
-        <!-- Primary Direct Post Button removed — Qoyod API v2.0 has no native DE endpoint; use Chrome Extension or Qoyod DE Screen -->
-        <button type="button" id="btn-direct-post-now" class="btn-primary btn-lg" hidden style="margin-bottom:10px"></button>
-
-        <!-- Chrome Extension Auto-Post Option (shown automatically when extension is installed) -->
-        <div id="ext-auto-panel" class="alert-box alert-success" hidden>
-          <div style="margin-bottom:8px">
-            <strong>🟢 إضافة شاشة إهلاك قيود (DE) متصلة وجاهزة!</strong>
-            ستفتح الإضافة شاشة «إهلاك جديد» في قيود وتعبّئ الحقول وتحفظ تلقائياً ثم تعود وتحدّث الأرصدة.
-          </div>
-          <label class="checkbox-row" style="margin-bottom:8px">
-            <input type="checkbox" id="ext-auto-save" checked>
-            <span>ضغط زر «حفظ» تلقائياً داخل شاشة إهلاك قيود (DE)</span>
-          </label>
-          <button type="button" id="btn-run-ext-auto" class="btn-gold btn-lg">
-            ⚡ ترحيل أوتوماتيك الآن في شاشة إهلاك قيود (DE)
-          </button>
+        <!-- Always-visible primary Auto-Execute DE button -->
+        <div id="ext-auto-panel" class="alert-box alert-success" style="margin-bottom:10px" hidden>
+          <strong>🟢 إضافة الترحيل الأوتوماتيك في قيود (DE) متصلة وجاهزة!</strong>
         </div>
 
-        <div id="ext-install-hint" class="alert-box alert-warning" style="font-size:12.5px">
-          <strong>⚠️ القيد اليدوي موقوف:</strong> لأن واجهة <code>Qoyod API v2.0</code> لا توفر API لشاشة «إهلاك جديد (DE)»، يتم الترحيل الأوتوماتيك في شاشة الإهلاك عبر <strong>إضافة Chrome</strong> (ثبّتها مرة واحدة على Chrome/Edge من <a href="/download/ofoq-qoyod-extension.zip" download="ofoq-qoyod-extension.zip" style="color:#0f2942;font-weight:800">هنا ZIP</a> أو مجلد <code>chrome-extension</code>) — أو افتح شاشة قيود أدناه مباشرة.
+        <div id="ext-install-hint" class="alert-box alert-warning" style="font-size:12.5px;margin-bottom:10px">
+          <strong>⚠️ إضافة Chrome غير متصلة بهذه النافذة بعد:</strong>
+          إذا كنت قد ثبّتَّ الإضافة بالفعل، اضغط زر <strong>تحديث (↻)</strong> على الإضافة في <code>chrome://extensions</code> ثم أعد تحميل هذه الصفحة (<code>F5</code>) في نفس متصفح Chrome.
+          (<a href="/download/ofoq-qoyod-extension.zip" download="ofoq-qoyod-extension.zip" style="color:#0f2942;font-weight:800">تحميل آخر نسخة v1.2.0 ZIP</a>)
         </div>
 
-        <div class="btn-row" style="margin-top:8px">
-          <a id="btn-open-qoyod-de-screen" class="btn-primary" style="flex:1;text-decoration:none" href="https://www.qoyod.com/tenant/depreciations/new" target="_blank" rel="noopener">
-            🔗 فتح شاشة «إهلاك جديد (DE)» في قيود
+        <label class="checkbox-row" style="margin-bottom:10px">
+          <input type="checkbox" id="ext-auto-save" checked>
+          <span>ضغط زر «حفظ» أوتوماتيكياً داخل شاشة إهلاك قيود (DE) والعودة للمزامنة</span>
+        </label>
+
+        <button type="button" id="btn-run-ext-auto" class="btn-gold btn-lg" style="margin-bottom:10px">
+          ⚡ تأكيد وترحيل أوتوماتيك الآن في شاشة إهلاك قيود (DE)
+        </button>
+
+        <div class="btn-row">
+          <a id="btn-open-qoyod-de-screen" class="btn-secondary" style="flex:1;text-decoration:none" href="https://www.qoyod.com/tenant/fixed_assets" target="_blank" rel="noopener">
+            🔗 فتح شاشة قيود يدوياً
           </a>
-          <button type="button" id="btn-confirm-post-qoyod" class="btn-secondary" style="flex:1">
-            ↻ مزامنة الأرصدة بعد الحفظ
+          <button type="button" id="btn-confirm-post-qoyod" class="btn-primary" style="flex:1">
+            ↻ مزامنة الأرصدة من قيود
           </button>
         </div>
-        <div class="field field-full" style="margin-top:8px">
-          <label for="qoyod-de-ref">الرقم المرجعي في قيود (اختياري — مثال: DE85)</label>
+
+        <div class="field field-full" style="margin-top:10px">
+          <label for="qoyod-de-ref">الرقم المرجعي في قيود (يُلتقط تلقائياً مع الإضافة — مثال: DE85)</label>
           <input type="text" id="qoyod-de-ref" dir="ltr" class="input-ltr" placeholder="DE85">
         </div>
+
         <div class="btn-row" style="margin-top:8px">
           <button type="button" id="btn-copy-qoyod-guide" class="btn-secondary btn-sm">نسخ ملخص البيانات</button>
           <button type="button" class="btn-secondary btn-sm" data-close-modal="confirm-run-modal">إغلاق</button>
@@ -722,6 +704,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="/app.js?v=1.5.1"></script>
+  <script type="module" src="/app.js?v=1.6.0"></script>
 </body>
 </html>

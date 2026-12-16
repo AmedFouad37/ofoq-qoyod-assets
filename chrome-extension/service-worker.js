@@ -1,29 +1,49 @@
-// Ofoq Al-Binaa — Manifest V3 Background Service Worker
-// Stateless: all job & URL state persists in chrome.storage.local
+// Ofoq Al-Binaa — Manifest V3 Background Service Worker v1.2.0
+// Auto-injects bridge into already-open app tabs on install/reload and orchestrates Qoyod DE screen automation
 
-const DEFAULT_DE_URL = 'https://www.qoyod.com/tenant/depreciations/new';
+const DEFAULT_DE_URL = 'https://www.qoyod.com/tenant/fixed_assets';
 
 async function getSavedDeUrl() {
   const { qoyodDeUrl } = await chrome.storage.local.get('qoyodDeUrl');
-  return qoyodDeUrl || DEFAULT_DE_URL;
+  return qoyodDeUrl || '';
 }
 
 async function notifyAppTab(appTabId, message) {
   if (!appTabId) return;
   try {
     await chrome.tabs.sendMessage(appTabId, message);
-  } catch {
-    // App tab may have been closed or reloaded
-  }
+  } catch {}
 }
+
+async function injectBridgeIntoOpenAppTabs() {
+  try {
+    const appTabs = await chrome.tabs.query({
+      url: ['https://ofoq-qoyod-assets.vercel.app/*', 'http://localhost:3001/*', 'http://127.0.0.1:3001/*'],
+    });
+    for (const t of appTabs) {
+      if (!t.id) continue;
+      try {
+        await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['bridge-app.js'] });
+      } catch {}
+    }
+  } catch {}
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  injectBridgeIntoOpenAppTabs();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  injectBridgeIntoOpenAppTabs();
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
       if (msg.type === 'OFOQ_GET_CONFIG') {
-        const qoyodDeUrl = await getSavedDeUrl();
+        const qoyodDeUrl = (await getSavedDeUrl()) || DEFAULT_DE_URL;
         const { pendingJob = null, lastResult = null } = await chrome.storage.local.get(['pendingJob', 'lastResult']);
-        sendResponse({ ok: true, version: '1.0.0', qoyodDeUrl, pendingJob, lastResult });
+        sendResponse({ ok: true, version: '1.2.0', qoyodDeUrl, pendingJob, lastResult });
         return;
       }
 
@@ -42,20 +62,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           status: 'pending',
           appTabId: sender.tab?.id || null,
         };
-        const targetUrl = (job.qoyodUrl && job.qoyodUrl.startsWith('https://')) ? job.qoyodUrl : await getSavedDeUrl();
+
+        const savedUrl = await getSavedDeUrl();
+        const qoyodTabs = await chrome.tabs.query({ url: ['https://www.qoyod.com/*', 'https://*.qoyod.com/*'] });
+
+        // Prefer an already-open Qoyod tab that is on a depreciation/new page!
+        const deTab = qoyodTabs.find((t) => /depreciat/i.test(t.url || ''));
+        const existingQoyodTab = deTab || qoyodTabs[0] || null;
+
         await chrome.storage.local.set({ pendingJob: job, lastResult: null });
 
-        // Reuse an existing Qoyod tab if open, otherwise create a new tab
-        const qoyodTabs = await chrome.tabs.query({ url: ['https://www.qoyod.com/*', 'https://*.qoyod.com/*'] });
         let targetTab;
-        if (qoyodTabs.length) {
-          targetTab = await chrome.tabs.update(qoyodTabs[0].id, { url: targetUrl, active: true });
+        if (deTab && /new/i.test(deTab.url || '')) {
+          // Already on Qoyod "إهلاك جديد" screen -> focus and run immediately without reloading away!
+          targetTab = await chrome.tabs.update(deTab.id, { active: true });
+          job.qoyodTabId = targetTab.id;
+          await chrome.storage.local.set({ pendingJob: job });
+          try {
+            await chrome.scripting.executeScript({ target: { tabId: targetTab.id }, files: ['qoyod-autofill.js'] });
+          } catch {}
+        } else if (existingQoyodTab) {
+          // If we already learned the exact DE URL, jump there; otherwise focus existing Qoyod tab & let content script navigate via sidebar!
+          if (savedUrl && /depreciat/i.test(savedUrl)) {
+            targetTab = await chrome.tabs.update(existingQoyodTab.id, { url: savedUrl, active: true });
+          } else {
+            targetTab = await chrome.tabs.update(existingQoyodTab.id, { active: true });
+            job.qoyodTabId = targetTab.id;
+            await chrome.storage.local.set({ pendingJob: job });
+            try {
+              await chrome.scripting.executeScript({ target: { tabId: targetTab.id }, files: ['qoyod-autofill.js'] });
+            } catch {}
+          }
         } else {
-          targetTab = await chrome.tabs.create({ url: targetUrl, active: true });
+          const openUrl = savedUrl || (job.qoyodUrl && job.qoyodUrl.startsWith('https://') ? job.qoyodUrl : DEFAULT_DE_URL);
+          targetTab = await chrome.tabs.create({ url: openUrl, active: true });
         }
+
         job.qoyodTabId = targetTab.id;
         await chrome.storage.local.set({ pendingJob: job });
-        sendResponse({ ok: true, jobId: job.id, qoyodTabId: targetTab.id, targetUrl });
+        sendResponse({ ok: true, jobId: job.id, qoyodTabId: targetTab.id, targetUrl: targetTab.url || savedUrl || DEFAULT_DE_URL });
         return;
       }
 

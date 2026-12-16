@@ -1,1 +1,1 @@
-1.5.1-ofoq-de-only-no-manual-je
+1.6.0-ofoq-clean-de-ext-v1.2.0
