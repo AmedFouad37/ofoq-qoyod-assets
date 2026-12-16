@@ -57,48 +57,80 @@
     return false;
   }
 
-  function clickRecordedDepreciationCard() {
-    // On Qoyod Step 1 ("اختر نوع الإهلاك"), there are two big cards:
-    // 1) "إهلاك مسجل" / "الإهلاك المسجل" (Recorded Depreciation — car going downhill with $)
-    // 2) "إهلاك مجمع" / "إهلاك يدوي"
-    const allEls = Array.from(document.querySelectorAll('a, button, div, label, span, img, p, h3, h4'));
-    for (const el of allEls) {
-      if (!isVisible(el)) continue;
+  async function triggerMainClick(el) {
+    if (!el) return;
+    fidCounter += 1;
+    const fid = `ofoq-clk-${Date.now()}-${fidCounter}`;
+    el.setAttribute('data-ofoq-fid', fid);
+    try { el.click(); } catch {}
+    try {
+      await chrome.runtime.sendMessage({ type: 'OFOQ_MAIN_CLICK', fid });
+    } catch {}
+  }
+
+  function collectStep1Cards() {
+    // Collect clickable Step-1 type cards (specifically excluding the top breadcrumb/wizard tabs)
+    const heading = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, div, p, span')).find(
+      (h) => h.children.length <= 1 && normAr(h.textContent) === normAr('اختر نوع الإهلاك') && isVisible(h)
+    );
+    const scope = heading ? heading.parentElement?.parentElement || document : document;
+    const candidates = [];
+    const seen = new Set();
+
+    const pushUnique = (el, priority) => {
+      if (!el || seen.has(el) || !isVisible(el)) return;
+      const t = normAr(el.textContent);
+      if (t.includes(normAr('الخطوة الاولى')) || t.includes(normAr('الخطوة الثانية'))) return;
+      seen.add(el);
+      candidates.push({ el, priority, text: (el.textContent || '').trim().slice(0, 60) });
+    };
+
+    // Priority 1: Explicit text match for "إهلاك مسجل" / "أصل قابل للإهلاك" / "recorded"
+    for (const el of scope.querySelectorAll('a, button, label, div, li')) {
       const t = normAr(el.textContent);
       if (
-        (t === normAr('إهلاك مسجل') ||
-          t === normAr('الاهلاك المسجل') ||
-          t === normAr('تسجيل اهلاك') ||
-          t === 'recorded depreciation' ||
-          (t.includes(normAr('إهلاك مسجل')) && t.length < 40)) &&
-        !t.includes(normAr('الخطوة الثانية'))
+        t &&
+        t.length < 70 &&
+        (t.includes(normAr('إهلاك مسجل')) ||
+          t.includes(normAr('اهلاك مسجل')) ||
+          t.includes(normAr('قابل للاهلاك')) ||
+          t.includes('recorded'))
       ) {
-        const clickable = el.closest('a, button, .card, [onclick], [data-step], [class*="box"], [class*="option"], [class*="type"]') || el;
-        clickable.click();
-        return true;
+        const card = el.closest('a, button, .card, [onclick], [data-type], [class*="depreciat"], [class*="option"], [class*="box"]') || el;
+        pushUnique(card, 1);
       }
     }
 
-    // Fallback: click the card containing the car-with-dollar image or left/second card under "اختر نوع الإهلاك"
-    const imgs = Array.from(document.querySelectorAll('img, svg')).filter((img) => {
-      if (!isVisible(img)) return false;
-      const rect = img.getBoundingClientRect();
-      return rect.width >= 60 && rect.height >= 60 && rect.top > 180;
+    // Priority 2: Big icon cards directly inside the Step-1 section (Car-$ card vs Box card)
+    const mediaEls = Array.from(scope.querySelectorAll('img, svg')).filter((m) => {
+      if (!isVisible(m)) return false;
+      const r = m.getBoundingClientRect();
+      return r.width >= 60 && r.height >= 60;
     });
-    if (imgs.length >= 2) {
-      // In RTL layout on Qoyod screenshot, the two big cards are side by side; try clicking the one whose container mentions recorded/مسجل, else the first card
-      for (const img of imgs) {
-        const card = img.closest('a, button, div[onclick], div.card, div') || img;
-        if (/مسجل|record|car|depreciat/i.test(`${card.textContent} ${img.getAttribute('src') || ''} ${img.getAttribute('alt') || ''}`)) {
-          card.click();
-          return true;
-        }
-      }
-      const fallbackCard = imgs[0].closest('a, button, div') || imgs[0];
-      fallbackCard.click();
-      return true;
+    for (const m of mediaEls) {
+      const card = m.closest('a, button, [onclick], .card, div') || m;
+      const hint = `${card.textContent} ${card.className} ${m.getAttribute('src') || ''} ${m.getAttribute('alt') || ''}`;
+      const isCarOrRecorded = /record|car|vehicle|مسجل|depreciable/i.test(hint);
+      pushUnique(card, isCarOrRecorded ? 2 : 3);
+      pushUnique(m, isCarOrRecorded ? 2 : 4);
     }
-    return false;
+
+    candidates.sort((a, b) => a.priority - b.priority);
+    return candidates;
+  }
+
+  async function advanceFromStep1ToStep2() {
+    const cards = collectStep1Cards();
+    const tried = [];
+    for (const c of cards.slice(0, 4)) {
+      tried.push(c.text || c.el.tagName);
+      await triggerMainClick(c.el);
+      for (let i = 0; i < 6; i += 1) {
+        await sleep(250);
+        if (findVisibleDeForm().form) return { ok: true, tried };
+      }
+    }
+    return { ok: false, tried };
   }
 
   function findSaveButton(scope = document) {
@@ -273,23 +305,20 @@
     await reportProgress('opened', '1/5 تم فتح شاشة الإهلاك في الخلفية...');
     await sleep(700);
 
-    // STEP 1: If Step 1 ("اختر نوع الإهلاك") is visible, click the "إهلاك مسجل" card FIRST!
+    // STEP 1: If Step 1 ("اختر نوع الإهلاك") is visible, click the "إهلاك مسجل" card via MAIN-world jQuery + native click!
+    let step1Debug = [];
     if (isStep1Visible()) {
       await reportProgress('step1', '2/5 اختيار نوع الإهلاك (إهلاك مسجل)...');
-      const clicked = clickRecordedDepreciationCard();
-      if (!clicked) {
+      const adv = await advanceFromStep1ToStep2();
+      step1Debug = adv.tried || [];
+      if (!adv.ok) {
         await chrome.runtime.sendMessage({
           type: 'OFOQ_JOB_STATUS',
           done: true,
           ok: false,
-          message: 'تعذر العثور على بطاقة «إهلاك مسجل» في الخطوة الأولى بقيود.',
+          message: `لم تنتقل شاشة قيود للخطوة الثانية بعد الضغط على بطاقات الخطوة الأولى [${step1Debug.join(' | ') || 'لا توجد بطاقات'}].`,
         });
         return;
-      }
-      // Wait up to 5 seconds for Step 2 form to become visible
-      for (let i = 0; i < 15; i += 1) {
-        await sleep(350);
-        if (!isStep1Visible() && findVisibleDeForm().form) break;
       }
     }
 

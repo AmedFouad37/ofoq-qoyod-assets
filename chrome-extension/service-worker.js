@@ -44,7 +44,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === 'OFOQ_GET_CONFIG') {
         const qoyodDeUrl = await getSavedDeUrl();
         const { pendingJob = null, lastResult = null } = await chrome.storage.local.get(['pendingJob', 'lastResult']);
-        sendResponse({ ok: true, version: '1.4.0', qoyodDeUrl, pendingJob, lastResult });
+        sendResponse({ ok: true, version: '1.4.1', qoyodDeUrl, pendingJob, lastResult });
         return;
       }
 
@@ -113,13 +113,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await chrome.storage.local.set({ pendingJob: null, lastResult: result });
           await notifyAppTab(appTabId, { type: 'OFOQ_EXT_JOB_DONE', result });
 
-          // Close our silent background Qoyod tab automatically upon success!
-          if (msg.ok && createdBgTab && qTabId) {
+          // Close our silent background Qoyod tab automatically (unless user must log in)
+          if (createdBgTab && qTabId && !msg.needsLogin) {
             setTimeout(async () => {
               try {
                 await chrome.tabs.remove(qTabId);
               } catch {}
-            }, 600);
+            }, 700);
           } else if (msg.needsLogin && qTabId) {
             // Only bring tab forward if user needs to sign into Qoyod
             try {
@@ -134,6 +134,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             message: msg.message || '',
           });
         }
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg.type === 'OFOQ_MAIN_CLICK' && sender.tab?.id && msg.fid) {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: sender.tab.id },
+            world: 'MAIN',
+            args: [msg.fid],
+            func: (fid) => {
+              const el = document.querySelector(`[data-ofoq-fid="${fid}"]`);
+              if (!el) return;
+              try { el.click(); } catch {}
+              try {
+                if (window.jQuery) {
+                  window.jQuery(el).trigger('click');
+                }
+              } catch {}
+            },
+          });
+        } catch {}
         sendResponse({ ok: true });
         return;
       }
