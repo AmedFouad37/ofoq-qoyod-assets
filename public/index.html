@@ -357,7 +357,7 @@
 
             <div class="field field-full">
               <label for="set-qoyod-dep-url">رابط شاشة «إهلاك جديد» في حسابك على قيود</label>
-              <input type="url" id="set-qoyod-dep-url" dir="ltr" class="input-ltr" value="https://www.qoyod.com/tenant/depreciations/new" placeholder="https://www.qoyod.com/tenant/depreciations/new">
+              <input type="url" id="set-qoyod-dep-url" dir="ltr" class="input-ltr" value="https://app.qoyod.com/tenant/depreciations/new" placeholder="https://app.qoyod.com/tenant/depreciations/new">
             </div>
 
             <div class="field">
@@ -563,42 +563,27 @@
 
         <!-- Always-visible primary Auto-Execute DE button -->
         <div id="ext-auto-panel" class="alert-box alert-success" style="margin-bottom:10px" hidden>
-          <strong>🟢 إضافة الترحيل الأوتوماتيك في قيود (DE) متصلة وجاهزة!</strong>
+          <strong>🟢 جسر الترحيل الصامت (DE) متصل وجاهز — بدون فتح قيود!</strong>
         </div>
 
         <div id="ext-install-hint" class="alert-box alert-warning" style="font-size:12.5px;margin-bottom:10px">
           <strong>⚠️ إضافة Chrome غير متصلة بهذه النافذة بعد:</strong>
           إذا كنت قد ثبّتَّ الإضافة بالفعل، اضغط زر <strong>تحديث (↻)</strong> على الإضافة في <code>chrome://extensions</code> ثم أعد تحميل هذه الصفحة (<code>F5</code>) في نفس متصفح Chrome.
-          (<a href="/download/ofoq-qoyod-extension.zip" download="ofoq-qoyod-extension.zip" style="color:#0f2942;font-weight:800">تحميل آخر نسخة v1.2.0 ZIP</a>)
+          (<a href="/download/ofoq-qoyod-extension.zip" download="ofoq-qoyod-extension.zip" style="color:#0f2942;font-weight:800">تحميل آخر نسخة v1.5.0 ZIP</a>)
         </div>
 
-        <label class="checkbox-row" style="margin-bottom:10px">
-          <input type="checkbox" id="ext-auto-save" checked>
-          <span>ضغط زر «حفظ» أوتوماتيكياً داخل شاشة إهلاك قيود (DE) والعودة للمزامنة</span>
-        </label>
-
         <button type="button" id="btn-run-ext-auto" class="btn-gold btn-lg" style="margin-bottom:10px">
-          ⚡ تأكيد وترحيل أوتوماتيك الآن في شاشة إهلاك قيود (DE)
+          ⚡ تأكيد وترحيل الإهلاك الآن (صامت بدون فتح قيود)
         </button>
 
         <div class="btn-row">
-          <a id="btn-open-qoyod-de-screen" class="btn-secondary" style="flex:1;text-decoration:none" href="https://www.qoyod.com/tenant/fixed_assets" target="_blank" rel="noopener">
-            🔗 فتح شاشة قيود يدوياً
-          </a>
           <button type="button" id="btn-confirm-post-qoyod" class="btn-primary" style="flex:1">
             ↻ مزامنة الأرصدة من قيود
           </button>
+          <button type="button" class="btn-secondary" data-close-modal="confirm-run-modal">إغلاق</button>
         </div>
 
-        <div class="field field-full" style="margin-top:10px">
-          <label for="qoyod-de-ref">الرقم المرجعي في قيود (يُلتقط تلقائياً مع الإضافة — مثال: DE85)</label>
-          <input type="text" id="qoyod-de-ref" dir="ltr" class="input-ltr" placeholder="DE85">
-        </div>
-
-        <div class="btn-row" style="margin-top:8px">
-          <button type="button" id="btn-copy-qoyod-guide" class="btn-secondary btn-sm">نسخ ملخص البيانات</button>
-          <button type="button" class="btn-secondary btn-sm" data-close-modal="confirm-run-modal">إغلاق</button>
-        </div>
+        <input type="hidden" id="qoyod-de-ref">
       </div>
     </div>
   </div>
@@ -704,6 +689,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="/app.js?v=1.6.3"></script>
+  <script type="module" src="/app.js?v=1.6.4"></script>
 </body>
 </html>

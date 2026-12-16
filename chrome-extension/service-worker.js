@@ -1,7 +1,467 @@
-// Ofoq Al-Binaa — Manifest V3 Background Service Worker v1.4.0
-// Runs Qoyod DE screen silently in a background tab (active: false) so the user never leaves Ofoq App!
+// Ofoq Al-Binaa — Manifest V3 Background Service Worker v1.5.0
+// 100% Pure Silent HTTP execution against Qoyod's official Fixed Assets Depreciation screen (/tenant/depreciations/new).
+// ZERO Qoyod tabs or windows are ever opened! Uses the user's own authenticated Chrome session via fetch(..., { credentials: 'include' }).
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
+const QOYOD_ORIGIN = 'https://app.qoyod.com';
+const EXT_VERSION = '1.5.0';
+
+function normAr(str) {
+  return String(str || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[*:\-_/()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function decodeHtml(str) {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .trim();
+}
+
+function stripTags(html) {
+  return decodeHtml(String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '));
+}
+
+function parseAttrs(tagStr) {
+  const attrs = {};
+  const re = /([a-zA-Z0-9_:\-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = re.exec(tagStr)) !== null) {
+    const key = m[1].toLowerCase();
+    const val = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4] !== undefined ? m[4] : '';
+    attrs[key] = decodeHtml(val);
+  }
+  return attrs;
+}
+
+function resolveUrl(href, baseUrl = DEFAULT_DE_URL) {
+  try {
+    return new URL(href, baseUrl).href;
+  } catch {
+    return baseUrl;
+  }
+}
+
+function scoreOptionMatch(optText, wantedTokens, exactWanted) {
+  const normOpt = normAr(optText);
+  const normWanted = normAr(exactWanted);
+  if (!normOpt) return 0;
+  if (normOpt === normWanted) return 1000;
+  if (normWanted && (normOpt.includes(normWanted) || normWanted.includes(normOpt))) return 650;
+  let score = 0;
+  for (const tok of wantedTokens) {
+    if (tok.length >= 2 && normOpt.includes(tok)) {
+      score += /^\d{3,4}$/.test(tok) ? 400 : 75;
+    }
+  }
+  return score;
+}
+
+function pickBestOption(options, wantedCandidates) {
+  const validOpts = (options || []).filter((o) => {
+    const t = normAr(o.text);
+    return t && t !== normAr('يرجى الاختيار') && t !== 'please select' && t !== 'select';
+  });
+  let best = null;
+  let bestScore = 0;
+  for (const wanted of wantedCandidates) {
+    if (!wanted) continue;
+    const tokens = normAr(wanted).split(' ').filter(Boolean);
+    for (const opt of validOpts) {
+      const sc = scoreOptionMatch(opt.text, tokens, wanted);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = opt;
+      }
+    }
+  }
+  return bestScore >= 60 ? best : null;
+}
+
+function parseQoyodHtml(html, pageUrl) {
+  // 1. CSRF token
+  let csrfToken = '';
+  const metaMatches = html.match(/<meta\b[^>]*>/gi) || [];
+  for (const tag of metaMatches) {
+    const a = parseAttrs(tag);
+    if (a.name === 'csrf-token' && a.content) {
+      csrfToken = a.content;
+      break;
+    }
+  }
+
+  // 2. Labels map by `for`
+  const labelMap = {};
+  const labelRe = /<label\b([^>]*)>([\s\S]*?)<\/label>/gi;
+  let lm;
+  while ((lm = labelRe.exec(html)) !== null) {
+    const a = parseAttrs(lm[1]);
+    if (a.for) labelMap[a.for] = stripTags(lm[2]);
+  }
+
+  // 3. Parse all forms
+  const forms = [];
+  const formRe = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
+  let fm;
+  while ((fm = formRe.exec(html)) !== null) {
+    const attrs = parseAttrs(fm[1]);
+    const inner = fm[2];
+
+    const inputs = [];
+    const inputRe = /<input\b([^>]*)>/gi;
+    let im;
+    while ((im = inputRe.exec(inner)) !== null) {
+      const ia = parseAttrs(im[1]);
+      const preChunk = inner.slice(Math.max(0, im.index - 220), im.index);
+      const nearLabel = labelMap[ia.id] || stripTags(preChunk).slice(-45);
+      inputs.push({
+        type: (ia.type || 'text').toLowerCase(),
+        name: ia.name || '',
+        id: ia.id || '',
+        value: ia.value || '',
+        placeholder: ia.placeholder || '',
+        className: ia.class || '',
+        attrs: ia,
+        label: nearLabel,
+      });
+    }
+
+    const selects = [];
+    const selectRe = /<select\b([^>]*)>([\s\S]*?)<\/select>/gi;
+    let sm;
+    while ((sm = selectRe.exec(inner)) !== null) {
+      const sa = parseAttrs(sm[1]);
+      const optInner = sm[2];
+      const options = [];
+      const optRe = /<option\b([^>]*)>([\s\S]*?)<\/option>/gi;
+      let om;
+      while ((om = optRe.exec(optInner)) !== null) {
+        const oa = parseAttrs(om[1]);
+        options.push({
+          value: oa.value !== undefined ? oa.value : stripTags(om[2]),
+          text: stripTags(om[2]),
+          selected: 'selected' in oa,
+          disabled: 'disabled' in oa,
+        });
+      }
+      const preChunk = inner.slice(Math.max(0, sm.index - 220), sm.index);
+      const nearLabel = labelMap[sa.id] || stripTags(preChunk).slice(-45);
+      selects.push({
+        name: sa.name || '',
+        id: sa.id || '',
+        className: sa.class || '',
+        attrs: sa,
+        label: nearLabel,
+        options,
+      });
+    }
+
+    const buttons = [];
+    const btnRe = /<button\b([^>]*)>([\s\S]*?)<\/button>/gi;
+    let bm;
+    while ((bm = btnRe.exec(inner)) !== null) {
+      const ba = parseAttrs(bm[1]);
+      buttons.push({
+        type: (ba.type || 'submit').toLowerCase(),
+        name: ba.name || '',
+        value: ba.value || '',
+        text: stripTags(bm[2]),
+      });
+    }
+
+    forms.push({
+      action: resolveUrl(attrs.action || pageUrl, pageUrl),
+      method: (attrs.method || 'post').toUpperCase(),
+      enctype: attrs.enctype || 'application/x-www-form-urlencoded',
+      id: attrs.id || '',
+      className: attrs.class || '',
+      attrs,
+      inputs,
+      selects,
+      buttons,
+      text: stripTags(inner),
+    });
+  }
+
+  // 4. Scripts (inline + external)
+  const inlineScripts = [];
+  const scriptSrcs = [];
+  const scRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+  let scm;
+  while ((scm = scRe.exec(html)) !== null) {
+    const sa = parseAttrs(scm[1]);
+    if (sa.src) scriptSrcs.push(resolveUrl(sa.src, pageUrl));
+    else if (scm[2] && scm[2].trim()) inlineScripts.push(scm[2]);
+  }
+
+  return { csrfToken, forms, inlineScripts, scriptSrcs };
+}
+
+function chooseDepreciationForm(forms) {
+  if (!forms.length) return null;
+  let best = null;
+  let bestScore = -1;
+  for (const f of forms) {
+    let score = 0;
+    const t = normAr(f.text);
+    if (/depreciat/i.test(f.action)) score += 30;
+    if (f.selects.length >= 2) score += 25;
+    if (t.includes(normAr('تصنيف الاصل'))) score += 30;
+    if (t.includes(normAr('اسم الاصل'))) score += 20;
+    if (t.includes(normAr('فتره الاهلاك'))) score += 20;
+    if (f.inputs.some((i) => /^DE\d+$/i.test(i.value))) score += 25;
+    if (f.method === 'POST') score += 10;
+    if (score > bestScore) {
+      bestScore = score;
+      best = f;
+    }
+  }
+  return bestScore >= 20 ? best : forms[0];
+}
+
+function identifyFormFields(form) {
+  const selects = form.selects || [];
+  const visibleInputs = (form.inputs || []).filter(
+    (i) => !['hidden', 'submit', 'button', 'checkbox', 'radio'].includes(i.type)
+  );
+
+  const findSel = (patterns, optionPatterns, fallbackIdx) => {
+    for (const s of selects) {
+      const hay = normAr(`${s.label} ${s.name} ${s.id}`);
+      if (patterns.some((p) => hay.includes(normAr(p)))) return s;
+    }
+    if (optionPatterns?.length) {
+      for (const s of selects) {
+        if (s.options.some((o) => optionPatterns.some((p) => normAr(o.text).includes(normAr(p))))) {
+          return s;
+        }
+      }
+    }
+    return selects[fallbackIdx] || null;
+  };
+
+  const catSelect = findSel(['تصنيف الاصل', 'classification', 'category'], ['سيارات', 'يرجى الاختيار'], 0);
+  const assetSelect = findSel(['اسم الاصل', 'asset_id', 'fixed_asset', 'product_id', 'asset'], ['جميع الاصول'], 1);
+  const periodSelect = findSel(['فتره الاهلاك', 'period', 'interval'], ['يومي', 'يومى', 'شهري', 'daily'], 2);
+
+  const refInput =
+    visibleInputs.find((i) => /^DE\d+$/i.test(i.value)) ||
+    visibleInputs.find((i) => /ref|reference|المرجعي/i.test(`${i.name} ${i.id} ${i.label}`)) ||
+    null;
+
+  const dateCandidates = visibleInputs.filter((i) => i !== refInput);
+  const fromInput =
+    dateCandidates.find((i) => /from|start/i.test(`${i.name} ${i.id}`) || normAr(i.label).endsWith('من')) ||
+    dateCandidates[0] ||
+    null;
+  const toInput =
+    dateCandidates.find((i) => i !== fromInput && (/to|end/i.test(`${i.name} ${i.id}`) || normAr(i.label).endsWith('الي'))) ||
+    dateCandidates.find((i) => i !== fromInput) ||
+    null;
+
+  return { refInput, catSelect, assetSelect, periodSelect, fromInput, toInput };
+}
+
+function formatDateForInput(input, isoDate) {
+  if (!input || !isoDate) return isoDate;
+  const hint = `${input.placeholder || ''} ${input.value || ''} ${input.attrs['data-date-format'] || ''}`;
+  if (input.type === 'date') return isoDate;
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(hint.trim()) || /dd\/mm\/yyyy/i.test(hint)) {
+    const [y, m, d] = isoDate.split('-');
+    return `${d}/${m}/${y}`;
+  }
+  if (/^\d{2}-\d{2}-\d{4}$/.test(hint.trim()) || /dd-mm-yyyy/i.test(hint)) {
+    const [y, m, d] = isoDate.split('-');
+    return `${d}-${m}-${y}`;
+  }
+  return isoDate;
+}
+
+function extractAjaxUrlCandidates(parsed, form, catSelect, assetSelect, catVal) {
+  const urls = new Set();
+  const addCandidate = (raw) => {
+    if (!raw || typeof raw !== 'string') return;
+    let u = raw.trim().replace(/^['"`]|['"`]$/g, '');
+    if (!u || u.length < 4 || u.startsWith('#') || /^javascript:/i.test(u)) return;
+    u = u
+      .replace(/\{(?:id|classification_id|category_id|asset_classification_id)\}/gi, encodeURIComponent(catVal))
+      .replace(/\$\{[^}]+\}/g, encodeURIComponent(catVal));
+    if (u.startsWith('/') || /^https?:\/\/app\.qoyod\.com/i.test(u)) {
+      urls.add(resolveUrl(u, DEFAULT_DE_URL));
+    }
+  };
+
+  // 1. Check data-* attributes on catSelect, assetSelect, form
+  for (const el of [catSelect, assetSelect, form]) {
+    if (!el?.attrs) continue;
+    for (const [k, v] of Object.entries(el.attrs)) {
+      if (k.startsWith('data-') && (/url|href|path|ajax|source|endpoint/i.test(k) || /^\/tenant\//.test(v))) {
+        addCandidate(v);
+      }
+    }
+  }
+
+  // 2. Scan inline scripts for tenant URLs related to depreciations / assets / classifications
+  const allInline = (parsed.inlineScripts || []).join('\n');
+  const urlMatches = allInline.match(/['"`](\/tenant\/[a-zA-Z0-9_\/\-\.?=&%{}]+)['"`]/g) || [];
+  for (const m of urlMatches) {
+    if (/asset|depreciat|classif|product|categor/i.test(m)) {
+      addCandidate(m);
+    }
+  }
+
+  // Also detect template strings like `/tenant/.../${val}` or "/tenant/.../" + val
+  const concatRe = /['"`](\/tenant\/[a-zA-Z0-9_\/\-\.?=&%]+)['"`]\s*\+/g;
+  let cm;
+  while ((cm = concatRe.exec(allInline)) !== null) {
+    if (/asset|depreciat|classif|product|categor/i.test(cm[1])) {
+      const base = cm[1];
+      addCandidate(base.endsWith('=') || base.endsWith('/') ? `${base}${encodeURIComponent(catVal)}` : `${base}/${encodeURIComponent(catVal)}`);
+    }
+  }
+
+  return Array.from(urls);
+}
+
+function parseAssetsFromAjaxResponse(text) {
+  const options = [];
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return options;
+
+  // Try JSON first
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      const data = JSON.parse(trimmed);
+      const arr = Array.isArray(data)
+        ? data
+        : data.assets || data.fixed_assets || data.products || data.results || data.items || data.data || [];
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          if (Array.isArray(item) && item.length >= 2) {
+            options.push({ value: String(item[0]), text: String(item[1]) });
+          } else if (item && typeof item === 'object') {
+            const val = item.id ?? item.value ?? item.asset_id ?? item.product_id;
+            const txt =
+              item.name ||
+              item.text ||
+              item.name_ar ||
+              item.label ||
+              item.title ||
+              `${item.name_ar || ''} ${item.name_en || ''}`.trim();
+            if (val !== undefined && txt) {
+              options.push({ value: String(val), text: String(txt) });
+            }
+          }
+        }
+      }
+      if (options.length) return options;
+    } catch {}
+  }
+
+  // Try <option> HTML
+  const optRe = /<option\b([^>]*)>([\s\S]*?)<\/option>/gi;
+  let om;
+  while ((om = optRe.exec(trimmed)) !== null) {
+    const oa = parseAttrs(om[1]);
+    const txt = stripTags(om[2]);
+    if (txt) options.push({ value: oa.value !== undefined ? oa.value : txt, text: txt });
+  }
+  return options;
+}
+
+async function fetchAssetsViaPageScripts(parsed, form, catSelect, assetSelect, catVal, csrfToken) {
+  const candidates = extractAjaxUrlCandidates(parsed, form, catSelect, assetSelect, catVal);
+  const triedUrls = [];
+
+  // Also scan up to 2 Qoyod JS bundles linked on the page for any URL referencing assetSelect/catSelect
+  const bundleHints = [];
+  const relevantBundles = (parsed.scriptSrcs || [])
+    .filter((s) => /qoyod|\/assets\/|\/packs\//i.test(s) && !/google|gtm|intercom|crisp|hotjar|clarity|zendesk|sentry|facebook|analytics/i.test(s))
+    .slice(0, 3);
+
+  for (const src of relevantBundles) {
+    try {
+      const res = await fetch(src, { credentials: 'include' });
+      if (!res.ok) continue;
+      const js = await res.text();
+      const anchors = [catSelect?.id, assetSelect?.id, 'depreciation_asset', 'asset_classification', 'get_assets', 'depreciable_assets'].filter(Boolean);
+      for (const anchor of anchors) {
+        let idx = js.indexOf(anchor);
+        if (idx === -1) continue;
+        const snippet = js.slice(Math.max(0, idx - 400), Math.min(js.length, idx + 800));
+        bundleHints.push(snippet.replace(/\s+/g, ' ').slice(0, 220));
+        const urlMatches = snippet.match(/['"`](\/tenant\/[a-zA-Z0-9_\/\-\.?=&%{}]+)['"`]/g) || [];
+        for (const m of urlMatches) {
+          let u = m.slice(1, -1);
+          if (u.endsWith('=')) u += encodeURIComponent(catVal);
+          candidates.push(resolveUrl(u, DEFAULT_DE_URL));
+        }
+      }
+    } catch {}
+  }
+
+  const uniqueCandidates = Array.from(new Set(candidates));
+  for (const rawUrl of uniqueCandidates) {
+    const variants = [rawUrl];
+    if (!rawUrl.includes(encodeURIComponent(catVal)) && !rawUrl.includes('?')) {
+      variants.push(`${rawUrl}?classification_id=${encodeURIComponent(catVal)}`);
+      variants.push(`${rawUrl}?asset_classification_id=${encodeURIComponent(catVal)}`);
+      variants.push(`${rawUrl}?id=${encodeURIComponent(catVal)}`);
+    }
+    for (const u of variants) {
+      triedUrls.push(u);
+      try {
+        const res = await fetch(u, {
+          credentials: 'include',
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-Token': csrfToken || '',
+            Accept: 'application/json, text/javascript, text/html, */*',
+            Referer: DEFAULT_DE_URL,
+          },
+        });
+        if (!res.ok) continue;
+        const txt = await res.text();
+        const opts = parseAssetsFromAjaxResponse(txt);
+        if (opts.length > 0) {
+          return { options: opts, matchedUrl: u, triedUrls, bundleHints };
+        }
+      } catch {}
+    }
+  }
+
+  return { options: [], matchedUrl: null, triedUrls, bundleHints };
+}
+
+function extractErrorsFromHtml(html) {
+  const errBlocks = [];
+  const patterns = [
+    /<div\b[^>]*class="[^"]*(?:alert-danger|error-explanation|field_with_errors|invalid-feedback|toast-error)[^"]*"[^>]*>([\s\S]*?)<\/div>/gi,
+    /<li\b[^>]*class="[^"]*(?:parsley-|error)[^"]*"[^>]*>([\s\S]*?)<\/li>/gi,
+    /<span\b[^>]*class="[^"]*(?:error|invalid-feedback|field_with_errors)[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+  ];
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      const t = stripTags(m[1]);
+      if (t && t.length > 2) errBlocks.push(t);
+    }
+  }
+  return Array.from(new Set(errBlocks)).join(' — ').slice(0, 260);
+}
 
 async function getSavedDeUrl() {
   const { qoyodDeUrl } = await chrome.storage.local.get('qoyodDeUrl');
@@ -38,13 +498,231 @@ chrome.runtime.onStartup.addListener(() => {
   injectBridgeIntoOpenAppTabs();
 });
 
+async function runSilentDepreciationJob(job, appTabId) {
+  const progress = (step, message) => notifyAppTab(appTabId, { type: 'OFOQ_EXT_JOB_PROGRESS', step, message });
+  const finish = async (result) => {
+    const full = { jobId: job.id, finishedAt: Date.now(), ...result };
+    await chrome.storage.local.set({ pendingJob: null, lastResult: full });
+    await notifyAppTab(appTabId, { type: 'OFOQ_EXT_JOB_DONE', result: full });
+  };
+
+  try {
+    const targetUrl = await getSavedDeUrl();
+    await progress('fetch_form', '1/4 الاتصال الصامت بشاشة إهلاك قيود (بدون فتح أي تبويب)...');
+
+    const getRes = await fetch(targetUrl, {
+      method: 'GET',
+      credentials: 'include',
+      redirect: 'follow',
+      headers: { Accept: 'text/html,application/xhtml+xml,*/*' },
+    });
+
+    const finalGetUrl = getRes.url || targetUrl;
+    if (getRes.status === 401 || getRes.status === 403 || /login|sign_in|users\/sign_in/i.test(finalGetUrl)) {
+      await finish({
+        ok: false,
+        needsLogin: true,
+        message: 'حساب قيود يحتاج تسجيل الدخول أولاً في Chrome. سجّل الدخول في قيود ثم أعد الضغط هنا.',
+      });
+      return;
+    }
+
+    if (!getRes.ok) {
+      await finish({
+        ok: false,
+        message: `تعذر قراءة شاشة إهلاك قيود (رمز الاستجابة ${getRes.status}).`,
+      });
+      return;
+    }
+
+    const html = await getRes.text();
+    if (/name="user\[password\]"|users\/sign_in/i.test(html) && !/depreciat/i.test(html)) {
+      await finish({
+        ok: false,
+        needsLogin: true,
+        message: 'جلسة قيود منتهية في Chrome. سجّل الدخول في قيود ثم أعد المحاولة.',
+      });
+      return;
+    }
+
+    await progress('parse_form', '2/4 تجهيز بيانات الإهلاك الرسمي (تصنيف الأصل + الفترة)...');
+    const parsed = parseQoyodHtml(html, finalGetUrl);
+    const form = chooseDepreciationForm(parsed.forms);
+
+    if (!form) {
+      await finish({
+        ok: false,
+        message: `لم يتم العثور على نموذج الإهلاك داخل استجابة قيود (url=${finalGetUrl}, forms=${parsed.forms.length}).`,
+      });
+      return;
+    }
+
+    const { refInput, catSelect, assetSelect, periodSelect, fromInput, toInput } = identifyFormFields(form);
+    const qoyodRef = refInput?.value?.trim() || null;
+
+    // Pick classification ("سيارات")
+    const pickedCat = catSelect
+      ? pickBestOption(catSelect.options, [job.classification || 'سيارات', 'سيارات', 'Fleet', 'Vehicles'])
+      : null;
+
+    if (!pickedCat) {
+      const catOpts = (catSelect?.options || []).map((o) => o.text).filter(Boolean).slice(0, 6);
+      await finish({
+        ok: false,
+        message: `تعذر إيجاد تصنيف الأصل (${job.classification || 'سيارات'}) في قيود. المتاح: [${catOpts.join(' | ') || 'فارغ'}] (form=${form.action})`,
+      });
+      return;
+    }
+
+    // Pick period type ("يومي" / "يومى")
+    const pickedPeriod = periodSelect
+      ? pickBestOption(periodSelect.options, [
+          job.periodTypeLabel || 'يومي',
+          'يومى',
+          job.calcMethod === 'equal_12' ? 'شهري' : 'يومي',
+          'Daily',
+          'Monthly',
+        ])
+      : null;
+
+    // Pick asset ("جميع الأصول" for batch, or specific car for single)
+    let pickedAsset = null;
+    if (job.runMode !== 'single') {
+      pickedAsset = assetSelect
+        ? pickBestOption(assetSelect.options, ['جميع الأصول', 'جميع الاصول', 'All Assets', 'الكل']) ||
+          assetSelect.options[0] || { value: '', text: 'جميع الأصول' }
+        : { value: '', text: 'جميع الأصول' };
+    } else {
+      await progress('fetch_assets', `3/4 جلب معرّف السيارة (${job.assetName}) من قيود...`);
+      const plateDigits = (String(job.assetName || '').match(/\d{3,4}/g) || []).filter((d) => !/^202\d$/.test(d));
+      const wantedAssetCandidates = [job.assetName, job.assetNameEn, job.sku, ...plateDigits].filter(Boolean);
+
+      // First check options already embedded in the HTML
+      if (assetSelect?.options?.length > 1) {
+        pickedAsset = pickBestOption(assetSelect.options, wantedAssetCandidates);
+      }
+
+      // If not embedded, query Qoyod's own AJAX endpoint discovered from the page HTML/JS
+      let ajaxDiag = null;
+      if (!pickedAsset) {
+        ajaxDiag = await fetchAssetsViaPageScripts(parsed, form, catSelect, assetSelect, pickedCat.value, parsed.csrfToken);
+        if (ajaxDiag.options.length) {
+          pickedAsset = pickBestOption(ajaxDiag.options, wantedAssetCandidates);
+        }
+      }
+
+      if (!pickedAsset) {
+        const diagParts = [
+          `action=${form.action}`,
+          `cat=${catSelect?.name || '?'}#${catSelect?.id || '?'}=${pickedCat.value}`,
+          `asset=${assetSelect?.name || '?'}#${assetSelect?.id || '?'}`,
+          `assetData=${JSON.stringify(Object.fromEntries(Object.entries(assetSelect?.attrs || {}).filter(([k]) => k.startsWith('data-'))))}`,
+          `catData=${JSON.stringify(Object.fromEntries(Object.entries(catSelect?.attrs || {}).filter(([k]) => k.startsWith('data-'))))}`,
+          `tried=${(ajaxDiag?.triedUrls || []).slice(0, 3).join(',') || 'none'}`,
+          ajaxDiag?.bundleHints?.length ? `js=${ajaxDiag.bundleHints[0].slice(0, 140)}` : '',
+        ].filter(Boolean);
+        await finish({
+          ok: false,
+          message: `تعذر جلب قائمة السيارات من قيود تلقائياً لـ (${job.assetName}). التشخيص: ${diagParts.join(' | ')}`,
+        });
+        return;
+      }
+    }
+
+    // Build exact POST form payload preserving all hidden fields
+    await progress('posting', `4/4 جاري ترحيل ${qoyodRef || 'إهلاك DE'} مباشرة في قيود (بدون فتح قيود)...`);
+    const params = new URLSearchParams();
+    for (const inp of form.inputs || []) {
+      if (!inp.name) continue;
+      if (inp.type === 'hidden') {
+        params.set(inp.name, inp.value);
+      }
+    }
+    if (parsed.csrfToken && !params.has('authenticity_token')) {
+      params.set('authenticity_token', parsed.csrfToken);
+    }
+    if (refInput?.name && qoyodRef) {
+      params.set(refInput.name, qoyodRef);
+    }
+    if (catSelect?.name) {
+      params.set(catSelect.name, pickedCat.value);
+    }
+    if (assetSelect?.name && pickedAsset) {
+      params.set(assetSelect.name, pickedAsset.value);
+    }
+    if (periodSelect?.name && pickedPeriod) {
+      params.set(periodSelect.name, pickedPeriod.value);
+    }
+    if (fromInput?.name) {
+      params.set(fromInput.name, formatDateForInput(fromInput, job.fromDate));
+    }
+    if (toInput?.name) {
+      params.set(toInput.name, formatDateForInput(toInput, job.toDate));
+    }
+
+    const submitInput = (form.inputs || []).find((i) => i.type === 'submit' && i.name);
+    if (submitInput) {
+      params.set(submitInput.name, submitInput.value || 'حفظ');
+    }
+
+    const postRes = await fetch(form.action, {
+      method: form.method === 'GET' ? 'GET' : 'POST',
+      credentials: 'include',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-CSRF-Token': parsed.csrfToken || '',
+        Referer: finalGetUrl,
+        Accept: 'text/html,application/xhtml+xml,application/json,*/*',
+      },
+      body: params.toString(),
+    });
+
+    const postText = await postRes.text();
+    const postFinalUrl = postRes.url || form.action;
+    const redirectedAway = postFinalUrl !== finalGetUrl && !/\/depreciations\/new(?:$|\?)/i.test(postFinalUrl);
+    const errText = extractErrorsFromHtml(postText);
+
+    if (!postRes.ok || (!redirectedAway && errText)) {
+      await finish({
+        ok: false,
+        message: errText
+          ? `رفض قيود الحفظ: ${errText}`
+          : `لم يقبل قيود حفظ الإهلاك (الحالة ${postRes.status} — ${postFinalUrl}).`,
+      });
+      return;
+    }
+
+    if (!redirectedAway && /\/depreciations\/new/i.test(postFinalUrl) && postText.includes('<form')) {
+      // Returned the same /new form without explicit alert-danger
+      await finish({
+        ok: false,
+        message: `أعاد قيود صفحة الإهلاك بدون تأكيد الحفظ (ربما الفترة مُهلكة مسبقاً أو حقل ناقص: ${fromInput?.name || '?'}, ${toInput?.name || '?'}).`,
+      });
+      return;
+    }
+
+    await finish({
+      ok: true,
+      autoSaved: true,
+      qoyodRef,
+      message: `✅ تم ترحيل الإهلاك الرسمي (${qoyodRef || 'DE'}) في قيود بنجاح في الخلفية! جاري التحقق من زيادة مجمع الإهلاك والمصروف...`,
+    });
+  } catch (err) {
+    await finish({
+      ok: false,
+      message: `حدث خطأ أثناء الاتصال الصامت بقيود: ${err?.message || String(err)}`,
+    });
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
       if (msg.type === 'OFOQ_GET_CONFIG') {
         const qoyodDeUrl = await getSavedDeUrl();
         const { pendingJob = null, lastResult = null } = await chrome.storage.local.get(['pendingJob', 'lastResult']);
-        sendResponse({ ok: true, version: '1.4.3', qoyodDeUrl, pendingJob, lastResult });
+        sendResponse({ ok: true, version: EXT_VERSION, qoyodDeUrl, pendingJob, lastResult });
         return;
       }
 
@@ -56,152 +734,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       if (msg.type === 'OFOQ_START_JOB') {
-        const targetUrl = await getSavedDeUrl();
         const appTabId = sender.tab?.id || null;
-        const appWindowId = sender.tab?.windowId || null;
-
-        // Open a fresh SILENT background tab (active: false) so Qoyod NEVER steals focus from Ofoq App!
-        const createOpts = { url: targetUrl, active: false };
-        if (appWindowId) createOpts.windowId = appWindowId;
-        const bgTab = await chrome.tabs.create(createOpts);
-
         const job = {
           ...(msg.job || {}),
           id: `job-${Date.now()}`,
           createdAt: Date.now(),
-          status: 'pending',
+          status: 'running',
           appTabId,
-          qoyodTabId: bgTab.id,
-          createdBgTab: true,
         };
         await chrome.storage.local.set({ pendingJob: job, lastResult: null });
+        sendResponse({ ok: true, jobId: job.id, silent: true, zeroTab: true });
 
-        sendResponse({ ok: true, jobId: job.id, qoyodTabId: bgTab.id, targetUrl, silent: true });
-        return;
-      }
-
-      if (msg.type === 'OFOQ_SHOW_BG_TAB') {
-        const { pendingJob } = await chrome.storage.local.get('pendingJob');
-        const qTabId = pendingJob?.qoyodTabId;
-        if (qTabId) {
-          try {
-            const t = await chrome.tabs.update(qTabId, { active: true });
-            if (t?.windowId) await chrome.windows.update(t.windowId, { focused: true });
-          } catch {}
-        }
-        sendResponse({ ok: true });
-        return;
-      }
-
-      if (msg.type === 'OFOQ_JOB_STATUS') {
-        const { pendingJob } = await chrome.storage.local.get('pendingJob');
-        const appTabId = pendingJob?.appTabId || null;
-        const qTabId = pendingJob?.qoyodTabId || sender.tab?.id || null;
-        const createdBgTab = Boolean(pendingJob?.createdBgTab);
-
-        if (msg.done) {
-          const result = {
-            jobId: pendingJob?.id || null,
-            ok: Boolean(msg.ok),
-            qoyodRef: msg.qoyodRef || null,
-            message: msg.message || '',
-            autoSaved: Boolean(msg.autoSaved),
-            needsLogin: Boolean(msg.needsLogin),
-            debugOptions: msg.debugOptions || null,
-            finishedAt: Date.now(),
-          };
-          await chrome.storage.local.set({ pendingJob: null, lastResult: result });
-          await notifyAppTab(appTabId, { type: 'OFOQ_EXT_JOB_DONE', result });
-
-          // Close our silent background Qoyod tab automatically (unless user must log in)
-          if (createdBgTab && qTabId && !msg.needsLogin) {
-            setTimeout(async () => {
-              try {
-                await chrome.tabs.remove(qTabId);
-              } catch {}
-            }, 700);
-          } else if (msg.needsLogin && qTabId) {
-            // Only bring tab forward if user needs to sign into Qoyod
-            try {
-              const t = await chrome.tabs.update(qTabId, { active: true });
-              if (t?.windowId) await chrome.windows.update(t.windowId, { focused: true });
-            } catch {}
-          }
-        } else {
-          await notifyAppTab(appTabId, {
-            type: 'OFOQ_EXT_JOB_PROGRESS',
-            step: msg.step || '',
-            message: msg.message || '',
-          });
-        }
-        sendResponse({ ok: true });
-        return;
-      }
-
-      if (msg.type === 'OFOQ_MAIN_CLICK' && sender.tab?.id && msg.fid) {
-        try {
-          await chrome.scripting.executeScript({
-            target: { tabId: sender.tab.id },
-            world: 'MAIN',
-            args: [msg.fid],
-            func: (fid) => {
-              const el = document.querySelector(`[data-ofoq-fid="${fid}"]`);
-              if (!el) return;
-              try {
-                el.click();
-              } catch {
-                try {
-                  if (window.jQuery) window.jQuery(el).trigger('click');
-                } catch {}
-              }
-            },
-          });
-        } catch {}
-        sendResponse({ ok: true });
-        return;
-      }
-
-      if (msg.type === 'OFOQ_MAIN_TRIGGER' && sender.tab?.id && msg.fid) {
-        try {
-          await chrome.scripting.executeScript({
-            target: { tabId: sender.tab.id },
-            world: 'MAIN',
-            args: [msg.fid, msg.value, Boolean(msg.isDate)],
-            func: (fid, val, isDate) => {
-              const el = document.querySelector(`[data-ofoq-fid="${fid}"]`);
-              if (!el) return;
-              try {
-                el.value = val;
-                el.dispatchEvent(new Event('input', { bubbles: true }));
-                el.dispatchEvent(new Event('change', { bubbles: true }));
-                if (window.jQuery) {
-                  const $el = window.jQuery(el);
-                  $el.val(val);
-                  if (isDate && typeof $el.datepicker === 'function') {
-                    try { $el.datepicker('update', val); } catch {}
-                  }
-                  $el.trigger('input').trigger('change').trigger('select2:select');
-                  if (typeof $el.selectpicker === 'function') {
-                    try { $el.selectpicker('refresh'); } catch {}
-                  }
-                }
-              } catch {}
-            },
-          });
-        } catch {}
-        sendResponse({ ok: true });
+        // Execute 100% silently via HTTP in the background — ZERO Qoyod tabs opened!
+        runSilentDepreciationJob(job, appTabId);
         return;
       }
 
       if (msg.type === 'OFOQ_CANCEL_JOB') {
         const { pendingJob } = await chrome.storage.local.get('pendingJob');
-        const appTabId = pendingJob?.appTabId || null;
-        const qTabId = pendingJob?.qoyodTabId || null;
         await chrome.storage.local.set({ pendingJob: null });
-        if (pendingJob?.createdBgTab && qTabId) {
-          try { await chrome.tabs.remove(qTabId); } catch {}
-        }
-        await notifyAppTab(appTabId, {
+        await notifyAppTab(pendingJob?.appTabId, {
           type: 'OFOQ_EXT_JOB_DONE',
           result: { ok: false, cancelled: true, message: 'تم إلغاء التنفيذ.' },
         });

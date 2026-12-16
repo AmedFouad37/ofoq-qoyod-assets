@@ -808,7 +808,7 @@ function renderDepreciationPreview(plan) {
 
 // ---------- QOYOD NATIVE DEPRECIATION SCREEN ASSISTANT (NO MANUAL JE!) ----------
 function getQoyodDepreciationUrl() {
-  return state.bootstrap?.settings?.qoyodDepreciationUrl || 'https://www.qoyod.com/tenant/depreciations/new';
+  return state.bootstrap?.settings?.qoyodDepreciationUrl || 'https://app.qoyod.com/tenant/depreciations/new';
 }
 
 async function openConfirmModalForPayload(payload) {
@@ -842,16 +842,18 @@ async function openConfirmModalForPayload(payload) {
       ? `ملخص أمر الإهلاك (شاشة إهلاك قيود DE) — أصل منفرد`
       : `ملخص أمر الإهلاك (شاشة إهلاك قيود DE) — دفعة واحدة (${plan.lines.length} أصل)`;
 
-    $('btn-open-qoyod-de-screen').href = state.extensionDeUrl || getQoyodDepreciationUrl();
-    $('qoyod-de-ref').value = '';
+    if ($('btn-open-qoyod-de-screen')) {
+      $('btn-open-qoyod-de-screen').href = state.extensionDeUrl || getQoyodDepreciationUrl();
+    }
+    if ($('qoyod-de-ref')) $('qoyod-de-ref').value = '';
     $('qoyod-verify-feedback').hidden = true;
     $('ext-auto-panel').hidden = !state.extensionReady;
     if ($('ext-install-hint')) $('ext-install-hint').hidden = state.extensionReady;
 
     const autoBtn = $('btn-run-ext-auto');
     autoBtn.textContent = isSingle
-      ? `⚡ تأكيد وترحيل هذه السيارة أوتوماتيكياً في شاشة قيود DE (${fmtMoneyWithCur(plan.totalAmount)})`
-      : `⚡ تأكيد وترحيل ${plan.lines.length} أصل أوتوماتيكياً في شاشة قيود DE (${fmtMoneyWithCur(plan.totalAmount)})`;
+      ? `⚡ تأكيد وترحيل هذه السيارة الآن (صامت بدون فتح قيود — ${fmtMoneyWithCur(plan.totalAmount)})`
+      : `⚡ تأكيد وترحيل ${plan.lines.length} أصل الآن (صامت بدون فتح قيود — ${fmtMoneyWithCur(plan.totalAmount)})`;
 
     window.postMessage({ type: 'OFOQ_APP_PING' }, window.location.origin);
 
@@ -1755,11 +1757,12 @@ function bindEvents() {
           assetName: guide.assetName || 'جميع الأصول',
           assetNameEn: plan.runMode === 'single' ? firstLine.assetNameEn || '' : '',
           sku: plan.runMode === 'single' ? firstLine.sku || '' : '',
+          productId: plan.runMode === 'single' ? firstLine.qoyodProductId || null : null,
           periodTypeLabel: guide.periodTypeLabel || 'يومي',
           fromDate: guide.fromDate || plan.period.fromDate,
           toDate: guide.toDate || plan.period.toDate,
           expectedAmount: plan.totalAmount,
-          autoSave: Boolean($('ext-auto-save')?.checked),
+          autoSave: true,
           qoyodUrl: state.extensionDeUrl || getQoyodDepreciationUrl(),
         },
       },
@@ -1858,24 +1861,26 @@ function bindEvents() {
     }
   });
 
-  $('btn-copy-qoyod-guide').addEventListener('click', async () => {
-    const g = state.pendingConfirmPlan?.qoyodFormGuide;
-    if (!g) return;
-    const text = [
-      `تصنيف الأصل: ${g.classification}`,
-      `اسم الأصل: ${g.assetName}`,
-      `نوع فترة الإهلاك: ${g.periodTypeLabel}`,
-      `من: ${g.fromDate}`,
-      `إلى: ${g.toDate}`,
-      `القيمة المتوقعة: ${fmtMoneyWithCur(g.expectedAmount)}`,
-    ].join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('تم نسخ ملخص بيانات شاشة قيود ✓');
-    } catch {
-      showToast('تعذر النسخ التلقائي');
-    }
-  });
+  if ($('btn-copy-qoyod-guide')) {
+    $('btn-copy-qoyod-guide').addEventListener('click', async () => {
+      const g = state.pendingConfirmPlan?.qoyodFormGuide;
+      if (!g) return;
+      const text = [
+        `تصنيف الأصل: ${g.classification}`,
+        `اسم الأصل: ${g.assetName}`,
+        `نوع فترة الإهلاك: ${g.periodTypeLabel}`,
+        `من: ${g.fromDate}`,
+        `إلى: ${g.toDate}`,
+        `القيمة المتوقعة: ${fmtMoneyWithCur(g.expectedAmount)}`,
+      ].join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('تم نسخ ملخص بيانات شاشة قيود ✓');
+      } catch {
+        showToast('تعذر النسخ التلقائي');
+      }
+    });
+  }
 
   $('history-filter-chips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
