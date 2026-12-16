@@ -4,7 +4,7 @@
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
 const QOYOD_ORIGIN = 'https://app.qoyod.com';
-const EXT_VERSION = '1.5.4';
+const EXT_VERSION = '1.5.5';
 const DNR_RULE_ID = 9001;
 
 async function enableQoyodOriginHeaders(refererUrl) {
@@ -421,8 +421,9 @@ async function fetchAssetsViaPageScripts(parsed, form, catSelect, assetSelect, c
   const candidates = extractAjaxUrlCandidates(parsed, form, catSelect, assetSelect, catVal);
   const triedUrls = [];
 
-  // Also scan up to 2 Qoyod JS bundles linked on the page for any URL referencing assetSelect/catSelect
+  // Also scan up to 3 Qoyod JS bundles linked on the page for asset URLs AND depreciation form rules
   const bundleHints = [];
+  const bundleRules = { isCompletedSnippets: [], dateFormat: null };
   const relevantBundles = (parsed.scriptSrcs || [])
     .filter((s) => /qoyod|\/assets\/|\/packs\//i.test(s) && !/google|gtm|intercom|crisp|hotjar|clarity|zendesk|sentry|facebook|analytics/i.test(s))
     .slice(0, 3);
@@ -445,6 +446,17 @@ async function fetchAssetsViaPageScripts(parsed, form, catSelect, assetSelect, c
           candidates.push(resolveUrl(u, DEFAULT_DE_URL));
         }
       }
+      for (const ruleAnchor of ['depreciation_is_completed_posting', 'classification_info_posting', 'is_completed']) {
+        const rIdx = js.indexOf(ruleAnchor);
+        if (rIdx !== -1) {
+          bundleRules.isCompletedSnippets.push(
+            js.slice(Math.max(0, rIdx - 120), Math.min(js.length, rIdx + 280)).replace(/\s+/g, ' ')
+          );
+          break;
+        }
+      }
+      const dfMatch = js.match(/depreciation_from_date[\s\S]{0,200}format\s*:\s*['"]([^'"]+)['"]/i);
+      if (dfMatch && !bundleRules.dateFormat) bundleRules.dateFormat = dfMatch[1];
     } catch {}
   }
 
@@ -472,13 +484,38 @@ async function fetchAssetsViaPageScripts(parsed, form, catSelect, assetSelect, c
         const txt = await res.text();
         const opts = parseAssetsFromAjaxResponse(txt);
         if (opts.length > 0) {
-          return { options: opts, matchedUrl: u, triedUrls, bundleHints };
+          return { options: opts, matchedUrl: u, triedUrls, bundleHints, bundleRules };
         }
       } catch {}
     }
   }
 
-  return { options: [], matchedUrl: null, triedUrls, bundleHints };
+  return { options: [], matchedUrl: null, triedUrls, bundleHints, bundleRules };
+}
+
+function diffHtmlErrors(getHtml, postHtml) {
+  const toSegments = (h) => {
+    const noScripts = String(h || '')
+      .replace(/<script[\s\S]*?<\/script>/gi, '\n')
+      .replace(/<style[\s\S]*?<\/style>/gi, '\n')
+      .replace(/<!--[\s\S]*?-->/g, '\n')
+      .replace(/<\/?(?:div|p|li|ul|ol|tr|td|th|h[1-6]|span|small|label|strong|em|br|section|article|header|footer|button)[^>]*>/gi, '\n');
+    return noScripts
+      .split('\n')
+      .map((s) => decodeHtml(s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()))
+      .filter((s) => s && s.length >= 3 && s !== '×' && s !== 'x');
+  };
+  const beforeSet = new Set(toSegments(getHtml));
+  const afterSegs = toSegments(postHtml);
+  const added = [];
+  const seen = new Set();
+  for (const seg of afterSegs) {
+    if (!beforeSet.has(seg) && !seen.has(seg)) {
+      seen.add(seg);
+      added.push(seg);
+    }
+  }
+  return added.join(' — ').slice(0, 320);
 }
 
 function extractErrorsFromResponse(bodyText) {
@@ -727,6 +764,7 @@ async function runSilentDepreciationJob(job, appTabId) {
 
     // Pick asset ("جميع الأصول" for batch, or specific car for single)
     let pickedAsset = null;
+    let ajaxDiag = null;
     if (job.runMode !== 'single') {
       pickedAsset = assetSelect
         ? pickBestOption(assetSelect.options, ['جميع الأصول', 'جميع الاصول', 'All Assets', 'الكل']) ||
@@ -743,7 +781,6 @@ async function runSilentDepreciationJob(job, appTabId) {
       }
 
       // If not embedded, query Qoyod's own AJAX endpoint discovered from the page HTML/JS
-      let ajaxDiag = null;
       if (!pickedAsset) {
         ajaxDiag = await fetchAssetsViaPageScripts(parsed, form, catSelect, assetSelect, pickedCat.value, parsed.csrfToken);
         if (ajaxDiag.options.length) {
@@ -769,98 +806,89 @@ async function runSilentDepreciationJob(job, appTabId) {
       }
     }
 
-    // Build exact POST form payload preserving all hidden fields & Step-1 type fields
+    // Helper to build & submit the exact Rails POST payload
+    const submitDepreciationForm = async (overrides = {}) => {
+      const p = new URLSearchParams();
+      for (const inp of form.inputs || []) {
+        if (!inp.name) continue;
+        if (inp.type === 'hidden') p.set(inp.name, inp.value);
+      }
+      resolveStep1HiddenOrRadioFields(form, html, p);
+      if (parsed.csrfToken && !p.has('authenticity_token')) p.set('authenticity_token', parsed.csrfToken);
+      if (refInput?.name && qoyodRef) p.set(refInput.name, qoyodRef);
+      if (catSelect?.name) p.set(catSelect.name, pickedCat.value);
+      if (assetSelect?.name && pickedAsset) p.set(assetSelect.name, pickedAsset.value);
+      if (pickedAsset?.value && job.runMode === 'single' && p.has('asset_ids') && !p.get('asset_ids')) {
+        p.set('asset_ids', pickedAsset.value);
+      }
+      if (periodSelect?.name && pickedPeriod) p.set(periodSelect.name, pickedPeriod.value);
+      if (fromInput?.name) p.set(fromInput.name, overrides.fromDate || formatDateForInput(fromInput, job.fromDate));
+      if (toInput?.name) p.set(toInput.name, overrides.toDate || formatDateForInput(toInput, job.toDate));
+      if (overrides.isCompleted !== undefined && p.has('is_completed')) p.set('is_completed', overrides.isCompleted);
+      if (overrides.dropAssetIds) p.delete('asset_ids');
+
+      const submitInput = (form.inputs || []).find((i) => i.type === 'submit' && i.name);
+      if (submitInput) p.set(submitInput.name, submitInput.value || 'حفظ');
+
+      await enableQoyodOriginHeaders(finalGetUrl);
+      let res;
+      try {
+        res = await fetch(form.action, {
+          method: form.method === 'GET' ? 'GET' : 'POST',
+          credentials: 'include',
+          redirect: 'follow',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-CSRF-Token': parsed.csrfToken || '',
+            Accept: 'text/html,application/xhtml+xml,application/json,*/*',
+          },
+          body: p.toString(),
+        });
+      } finally {
+        await clearQoyodOriginHeaders();
+      }
+      const text = await res.text();
+      const url = res.url || form.action;
+      const redirected = Boolean(res.redirected);
+      const hasForm = /<form\b[^>]*action="[^"]*\/depreciations(?:"|\?)/i.test(text);
+      const diffErr = diffHtmlErrors(html, text);
+      return { res, text, url, redirected, hasForm, diffErr, params: p };
+    };
+
+    const toDmyDash = (iso) => { const [y, m, d] = iso.split('-'); return `${d}-${m}-${y}`; };
+    const toDmySlash = (iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
+
     await progress('posting', `4/4 جاري ترحيل ${qoyodRef || 'إهلاك DE'} مباشرة في قيود (بدون فتح قيود)...`);
-    const params = new URLSearchParams();
-    for (const inp of form.inputs || []) {
-      if (!inp.name) continue;
-      if (inp.type === 'hidden') {
-        params.set(inp.name, inp.value);
+    let attempt = await submitDepreciationForm();
+    const firstDiffErr = attempt.diffErr;
+
+    // If Rails re-rendered :new (NOT redirected -> nothing saved!), smartly auto-retry common Qoyod form variations in one click!
+    if (attempt.res.ok && !attempt.redirected && attempt.hasForm) {
+      const retryPlans = [
+        { isCompleted: 'false' },
+        { isCompleted: 'true' },
+        { fromDate: toDmyDash(job.fromDate), toDate: toDmyDash(job.toDate), isCompleted: 'false' },
+        { fromDate: toDmySlash(job.fromDate), toDate: toDmySlash(job.toDate), isCompleted: 'false' },
+      ];
+      for (const plan of retryPlans) {
+        const next = await submitDepreciationForm(plan);
+        attempt = next;
+        if (next.res.ok && next.redirected && !next.hasForm) break;
       }
     }
-    resolveStep1HiddenOrRadioFields(form, html, params);
-    if (parsed.csrfToken && !params.has('authenticity_token')) {
-      params.set('authenticity_token', parsed.csrfToken);
-    }
-    if (refInput?.name && qoyodRef) {
-      params.set(refInput.name, qoyodRef);
-    }
-    if (catSelect?.name) {
-      params.set(catSelect.name, pickedCat.value);
-    }
-    if (assetSelect?.name && pickedAsset) {
-      params.set(assetSelect.name, pickedAsset.value);
-    }
-    if (pickedAsset?.value && job.runMode === 'single' && params.has('asset_ids') && !params.get('asset_ids')) {
-      params.set('asset_ids', pickedAsset.value);
-    }
-    if (periodSelect?.name && pickedPeriod) {
-      params.set(periodSelect.name, pickedPeriod.value);
-    }
-    if (fromInput?.name) {
-      params.set(fromInput.name, formatDateForInput(fromInput, job.fromDate));
-    }
-    if (toInput?.name) {
-      params.set(toInput.name, formatDateForInput(toInput, job.toDate));
-    }
 
-    const submitInput = (form.inputs || []).find((i) => i.type === 'submit' && i.name);
-    if (submitInput) {
-      params.set(submitInput.name, submitInput.value || 'حفظ');
-    }
-
-    await enableQoyodOriginHeaders(finalGetUrl);
-    let postRes;
-    try {
-      postRes = await fetch(form.action, {
-        method: form.method === 'GET' ? 'GET' : 'POST',
-        credentials: 'include',
-        redirect: 'follow',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-          'X-CSRF-Token': parsed.csrfToken || '',
-          Accept: 'text/html,application/xhtml+xml,application/json,*/*',
-        },
-        body: params.toString(),
-      });
-    } finally {
-      await clearQoyodOriginHeaders();
-    }
-
-    const postText = await postRes.text();
-    const postFinalUrl = postRes.url || form.action;
-    const wasRedirected = Boolean(postRes.redirected);
-    const hasFormAgain = /<form\b[^>]*action="[^"]*\/depreciations(?:"|\?)/i.test(postText);
-    const errText = extractErrorsFromResponse(postText);
+    const { res: postRes, text: postText, url: postFinalUrl, redirected: wasRedirected, hasForm: hasFormAgain, diffErr, params } = attempt;
     const sentSummary = Array.from(params.entries())
       .filter(([k]) => k !== 'authenticity_token' && k !== 'utf8')
       .map(([k, v]) => `${k}=${v}`)
       .join('&');
 
-    // Check for Rails flash notices / alerts on the response page (even on 200 OK!)
-    const flashMatches = [];
-    const flashRe = /<div\b[^>]*class="[^"]*(?:alert|flash|notice|toast|swal|notification)[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
-    let flm;
-    while ((flm = flashRe.exec(postText)) !== null) {
-      const t = stripTags(flm[1]).replace(/^[×x]\s*/, '').trim();
-      if (t && t.length > 2) flashMatches.push(t);
-    }
-    const flashText = Array.from(new Set(flashMatches)).join(' — ').slice(0, 260);
-    const titleMatch = postText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const pageTitle = titleMatch ? stripTags(titleMatch[1]).slice(0, 60) : '';
-
-    // If Qoyod did NOT redirect (or re-rendered the /depreciations form, or returned error/non-2xx), DO NOT claim success!
-    if (!postRes.ok || !wasRedirected || hasFormAgain || (errText && !/تم|نجاح|success|created/i.test(errText))) {
-      // Also capture any flash/error HTML block in raw response around "error" or "alert" or "flash" or "is_completed"
-      const rawErrSnip =
-        (postText.match(/(?:error_explanation|field_with_errors|alert-danger|toastr|flash_error|error_messages|errors)[\s\S]{0,300}/i) || [''])[0]
-          .replace(/\s+/g, ' ')
-          .slice(0, 220);
-      const isCompletedJs =
-        (html.match(/is_completed[\s\S]{0,180}/i) || [''])[0].replace(/\s+/g, ' ').slice(0, 140);
+    if (!postRes.ok || !wasRedirected || hasFormAgain) {
+      const bestErr = firstDiffErr || diffErr || 'لم يظهر نص خطأ جديد في HTML';
+      const jsRule = (ajaxDiag?.bundleRules?.isCompletedSnippets || [])[0] || '';
       await finish({
         ok: false,
-        message: `لم يؤكد قيود الحفظ (${postRes.status} | redirect=${wasRedirected})${flashText ? ` | تنبيه: ${flashText}` : ''}${errText ? ` | خطأ: ${errText}` : ''}${rawErrSnip ? ` | raw: ${rawErrSnip}` : ''}${isCompletedJs ? ` | js: ${isCompletedJs}` : ''} | المرسل: [${sentSummary}]`,
+        message: `رد قيود (${postRes.status} | redirect=${wasRedirected}): ${bestErr}${jsRule ? ` | JS: ${jsRule.slice(0, 220)}` : ''} | المرسل: [${sentSummary}]`,
       });
       return;
     }
@@ -870,7 +898,7 @@ async function runSilentDepreciationJob(job, appTabId) {
     if (confirmLinkMatch) {
       await finish({
         ok: false,
-        message: `قيود أنشأ مسودة (${qoyodRef || 'DE'}) ويحتاج تأكيد خطوة إضافية: url=${postFinalUrl} | confirm=${confirmLinkMatch[1]} | flash=${flashText} | [${sentSummary}]`,
+        message: `قيود أنشأ مسودة (${qoyodRef || 'DE'}) ويحتاج تأكيد خطوة إضافية: url=${postFinalUrl} | confirm=${confirmLinkMatch[1]} | [${sentSummary}]`,
       });
       return;
     }
@@ -879,7 +907,7 @@ async function runSilentDepreciationJob(job, appTabId) {
       ok: true,
       autoSaved: true,
       qoyodRef,
-      message: `✅ تم ترحيل الإهلاك الرسمي (${qoyodRef || 'DE'}) في قيود (${postFinalUrl}${flashText ? ` — ${flashText}` : ''})! جاري التحقق من الأرصدة...`,
+      message: `✅ تم ترحيل الإهلاك الرسمي (${qoyodRef || 'DE'}) في قيود بنجاح (${postFinalUrl})! جاري التحقق من زيادة الأرصدة...`,
     });
   } catch (err) {
     await finish({
