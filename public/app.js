@@ -1026,7 +1026,7 @@ async function executePendingDepreciationRun() {
     fb.hidden = false;
   } finally {
     btn.disabled = false;
-    btn.textContent = '✓ 2. تم الحفظ في قيود — تحقّق ومزامنة';
+    btn.textContent = '↻ مزامنة الأرصدة من قيود';
   }
 }
 

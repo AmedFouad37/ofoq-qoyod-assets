@@ -1,5 +1,5 @@
-// Ofoq Al-Binaa — Official Qoyod Fixed Assets Depreciation Screen Auto-Filler v1.2.0
-// Runs strictly inside the user's own logged-in Qoyod tab when triggered from Ofoq App
+// Ofoq Al-Binaa — Official Qoyod Fixed Assets Depreciation Screen Auto-Filler v1.3.0
+// Strictly scoped to the Qoyod Depreciation form with MAIN-world jQuery/Select2/Datepicker & custom dropdown support
 
 (async function runQoyodAutofill() {
   if (window.__ofoqAutofillRunning) return;
@@ -14,8 +14,9 @@
       .replace(/[أإآٱ]/g, 'ا')
       .replace(/ة/g, 'ه')
       .replace(/ى/g, 'ي')
-      .replace(/[-_/*():]+/g, ' ')
-      .replace(/\s+/g, ' ');
+      .replace(/[*:\-_/()]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,11 +38,11 @@
         padding: '12px 18px',
         borderRadius: '14px',
         fontFamily: 'Cairo, Segoe UI, Tahoma, sans-serif',
-        fontSize: '14px',
+        fontSize: '13.5px',
         fontWeight: '700',
         direction: 'rtl',
         boxShadow: '0 14px 36px rgba(15,41,66,0.34)',
-        maxWidth: '92vw',
+        maxWidth: '94vw',
       });
       document.body.appendChild(el);
     }
@@ -90,29 +91,69 @@
     } catch {}
   }
 
-  function findControlByLabelPatterns(patterns, tagSelector = 'select, input, textarea') {
-    const labels = Array.from(document.querySelectorAll('label, th, td, span, div.col-form-label, div.control-label'));
+  function isVisible(el) {
+    if (!el) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function findSaveButton(scope = document) {
+    const btns = Array.from(scope.querySelectorAll('button, input[type="submit"], a.btn'));
+    for (const b of btns) {
+      if (!isVisible(b)) continue;
+      const t = normAr(b.tagName === 'INPUT' ? b.value : b.textContent);
+      if (t === 'حفظ' || t === 'save' || t === 'حفظ وترحيل' || t.startsWith('حفظ ')) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  function findTargetForm() {
+    const saveBtn = findSaveButton(document);
+    if (saveBtn) {
+      const form = saveBtn.closest('form');
+      if (form) return { form, saveBtn };
+    }
+    const forms = Array.from(document.querySelectorAll('form')).filter((f) => {
+      const txt = normAr(f.textContent);
+      return txt.includes(normAr('تصنيف الأصل')) || txt.includes(normAr('نوع فترة الإهلاك')) || txt.includes('depreciation');
+    });
+    if (forms.length) return { form: forms[0], saveBtn: findSaveButton(forms[0]) || saveBtn };
+    return { form: null, saveBtn };
+  }
+
+  function findControlInRow(scope, exactPatterns, partialPatterns, tagSelector) {
+    const labels = Array.from(scope.querySelectorAll('label, span, div, td, th')).filter(
+      (el) => el.children.length <= 2 && el.textContent && el.textContent.trim().length <= 45
+    );
+
     for (const lbl of labels) {
-      if (lbl.children.length > 3) continue;
       const txt = normAr(lbl.textContent);
-      if (!txt || txt.length > 60) continue;
-      if (!patterns.some((p) => txt.includes(normAr(p)))) continue;
+      if (!txt) continue;
+      const matched =
+        exactPatterns.some((p) => txt === normAr(p)) ||
+        partialPatterns.some((p) => txt.includes(normAr(p)));
+      if (!matched) continue;
 
       if (lbl.tagName === 'LABEL' && lbl.htmlFor) {
-        const target = document.getElementById(lbl.htmlFor);
-        if (target && target.matches(tagSelector)) return target;
+        const byFor = document.getElementById(lbl.htmlFor);
+        if (byFor && byFor.matches(tagSelector)) return byFor;
       }
-      const container = lbl.closest('.form-group, .row, .field, tr, .mb-3, .input-group, div');
-      if (container) {
-        const found = container.querySelector(tagSelector);
-        if (found) return found;
-      }
-      let sib = lbl.nextElementSibling;
-      for (let i = 0; i < 3 && sib; i += 1) {
-        if (sib.matches?.(tagSelector)) return sib;
-        const inner = sib.querySelector?.(tagSelector);
-        if (inner) return inner;
-        sib = sib.nextElementSibling;
+
+      // Walk up up to 4 levels within the form to handle Bootstrap col-md-3 / col-md-9 layouts
+      let parent = lbl.parentElement;
+      for (let depth = 0; depth < 4 && parent && parent !== scope; depth += 1) {
+        const candidates = Array.from(parent.querySelectorAll(tagSelector));
+        if (candidates.length === 1) return candidates[0];
+        if (candidates.length > 1 && depth > 0) {
+          // Prefer visible or select2-backed control
+          const vis = candidates.find((c) => isVisible(c) || c.tagName === 'SELECT');
+          if (vis) return vis;
+        }
+        parent = parent.parentElement;
       }
     }
     return null;
@@ -123,19 +164,19 @@
     const normWanted = normAr(exactWanted);
     if (!normOpt) return 0;
     if (normOpt === normWanted) return 1000;
-    if (normOpt.includes(normWanted) || normWanted.includes(normOpt)) return 600;
+    if (normOpt.includes(normWanted) || normWanted.includes(normOpt)) return 650;
     let score = 0;
     for (const tok of wantedTokens) {
       if (tok.length >= 2 && normOpt.includes(tok)) {
-        score += /^\d{3,4}$/.test(tok) ? 250 : 60;
+        score += /^\d{3,4}$/.test(tok) ? 300 : 70;
       }
     }
     return score;
   }
 
-  async function setNativeSelectValue(selectEl, wantedCandidates) {
+  async function setSelectValue(selectEl, wantedCandidates) {
     if (!selectEl || selectEl.tagName !== 'SELECT') return null;
-    const opts = Array.from(selectEl.options || []).filter((o) => !o.disabled && String(o.value).trim() !== '');
+    const opts = Array.from(selectEl.options || []).filter((o) => !o.disabled);
     if (!opts.length) return null;
 
     let bestOpt = null;
@@ -143,7 +184,9 @@
     for (const wanted of wantedCandidates) {
       const tokens = normAr(wanted).split(' ').filter(Boolean);
       for (const opt of opts) {
-        const sc = scoreOptionMatch(opt.textContent, tokens, wanted);
+        const optText = opt.textContent.trim();
+        if (!optText || normAr(optText) === normAr('يرجى الاختيار') || normAr(optText) === 'please select') continue;
+        const sc = scoreOptionMatch(optText, tokens, wanted);
         if (sc > bestScore) {
           bestScore = sc;
           bestOpt = opt;
@@ -174,33 +217,16 @@
       }
     }
 
+    inputEl.focus();
     const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
     if (nativeSetter) nativeSetter.call(inputEl, valToSet);
     else inputEl.value = valToSet;
 
     inputEl.dispatchEvent(new Event('input', { bubbles: true }));
     inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-    inputEl.dispatchEvent(new Event('blur', { bubbles: true }));
     await triggerMainWorld(inputEl, valToSet, true);
-    return true;
-  }
-
-  function findSaveButton() {
-    const btns = Array.from(document.querySelectorAll('button, input[type="submit"], a.btn'));
-    for (const b of btns) {
-      const t = normAr(b.tagName === 'INPUT' ? b.value : b.textContent);
-      if (t === 'حفظ' || t === 'save' || t === 'حفظ وترحيل' || t.startsWith('حفظ ')) {
-        if (b.offsetParent !== null) return b;
-      }
-    }
-    return null;
-  }
-
-  function detectReferenceValue() {
-    const refInput = findControlByLabelPatterns(['الرقم المرجعي', 'reference'], 'input');
-    if (refInput && refInput.value && refInput.value.trim()) return refInput.value.trim();
-    const anyDe = Array.from(document.querySelectorAll('input[type="text"]')).find((i) => /^DE\d+$/i.test((i.value || '').trim()));
-    return anyDe ? anyDe.value.trim() : null;
+    inputEl.dispatchEvent(new Event('blur', { bubbles: true }));
+    return Boolean(inputEl.value && inputEl.value.trim());
   }
 
   function findLinkByText(candidates) {
@@ -209,9 +235,7 @@
       const nc = normAr(cand);
       for (const el of links) {
         const t = normAr(el.textContent);
-        if (t === nc || (t.length < 36 && t.includes(nc))) {
-          return el;
-        }
+        if (t === nc || (t.length < 36 && t.includes(nc))) return el;
       }
     }
     return null;
@@ -223,27 +247,36 @@
       return;
     }
 
-    // Login check
     if (/login|sign_in|users\/sign_in/i.test(window.location.pathname)) {
-      showBanner('يرجى تسجيل الدخول إلى حسابك في قيود أولاً وسيكمل المساعد تلقائياً فور الدخول.', 'warn');
+      showBanner('يرجى تسجيل الدخول إلى حسابك في قيود أولاً.', 'warn');
       return;
     }
 
-    // Check if previous step already submitted and Qoyod navigated away!
+    // Post-submit verification: ONLY treat as succeeded if Qoyod ACTUALLY left the /new form URL and has no error alerts!
     if (pendingJob.status === 'submitted') {
-      const hasErrorAlert = Boolean(document.querySelector('.alert-danger, .error-explanation, .field_with_errors'));
-      if (hasErrorAlert) {
-        const errTxt = (document.querySelector('.alert-danger, .error-explanation')?.textContent || '').trim().slice(0, 180);
-        showBanner(`تنبيه من قيود: ${errTxt || 'يرجى مراجعة الحقول'}`, 'error', true);
-        await chrome.runtime.sendMessage({
-          type: 'OFOQ_JOB_STATUS',
-          done: true,
-          ok: false,
-          message: errTxt || 'ظهرت رسالة خطأ من قيود أثناء الحفظ.',
-        });
+      const stillOnNewForm =
+        pendingJob.submittedFromUrl && window.location.href === pendingJob.submittedFromUrl;
+      const formCheck = findTargetForm();
+      const hasErrorEl = document.querySelector('.alert-danger, .error-explanation, .field_with_errors, .invalid-feedback, .parsley-errors-list li');
+
+      if (stillOnNewForm || (formCheck.form && formCheck.saveBtn) || hasErrorEl) {
+        const errText = (hasErrorEl?.textContent || '').trim().slice(0, 180);
+        showBanner(
+          errText
+            ? `لم يحفظ قيود بعد: ${errText} — راجع الحقول ثم اضغط «حفظ»`
+            : 'لم تكتمل عملية الحفظ في قيود بعد — راجع الحقول المعبّأة ثم اضغط «حفظ»',
+          'warn',
+          true
+        );
+        // Keep listening in case the user manually clicks Save now
+        if (formCheck.saveBtn) {
+          formCheck.saveBtn.style.outline = '4px solid #c88a2b';
+        }
         return;
       }
-      showBanner(`تم حفظ الإهلاك الرسمي ${pendingJob.qoyodRef || 'DE'} في قيود بنجاح! جاري المزامنة...`, 'success', false);
+
+      // Qoyod genuinely redirected away from the /new form!
+      showBanner(`✅ تم حفظ الإهلاك الرسمي (${pendingJob.qoyodRef || 'DE'}) في قيود! جاري المزامنة...`, 'success', false);
       await chrome.runtime.sendMessage({
         type: 'OFOQ_JOB_STATUS',
         done: true,
@@ -256,36 +289,28 @@
       return;
     }
 
-    await sleep(550);
+    await sleep(600);
 
-    // Check if we are ALREADY on Step 2 ("إهلاك جديد" form with تصنيف الأصل)
-    let catSelect =
-      findControlByLabelPatterns(['تصنيف الأصل', 'تصنيف الاصل', 'asset classification', 'classification'], 'select') ||
-      document.querySelector('select[name*="category"], select[name*="classification"]');
-
-    // If on Step 1 ("اختر نوع الإهلاك"), click "إهلاك مسجل"
-    if (!catSelect && normAr(document.body.textContent).includes(normAr('اختر نوع الإهلاك'))) {
+    // Check Step 1 -> Step 2 ("اختر نوع الإهلاك" -> "إهلاك مسجل")
+    let { form, saveBtn } = findTargetForm();
+    if (!form && normAr(document.body.textContent).includes(normAr('اختر نوع الإهلاك'))) {
       const recBtn = findLinkByText(['إهلاك مسجل', 'اهلاك مسجل', 'Recorded Depreciation']);
       if (recBtn) {
         showBanner('الخطوة 1: جاري اختيار «إهلاك مسجل»...', 'info');
         recBtn.click();
         await sleep(1200);
-        catSelect =
-          findControlByLabelPatterns(['تصنيف الأصل', 'تصنيف الاصل', 'asset classification', 'classification'], 'select') ||
-          document.querySelector('select[name*="category"], select[name*="classification"]');
+        ({ form, saveBtn } = findTargetForm());
       }
     }
 
-    // If NOT on "إهلاك جديد" yet (e.g., on Dashboard, Fixed Assets list, or Depreciation list), auto-navigate via Qoyod's own UI links!
-    if (!catSelect) {
-      // 1) Try clicking "إضافة إهلاك" / "إهلاك جديد" directly (if on Depreciation list page)
+    // Auto-navigate via Qoyod menu if not yet on "إهلاك جديد"
+    if (!form) {
       const addDeBtn = findLinkByText(['إضافة إهلاك', 'اضافة اهلاك', 'إهلاك جديد', 'اهلاك جديد', 'New Depreciation', 'Add Depreciation']);
       if (addDeBtn) {
         showBanner('جاري فتح شاشة «إهلاك جديد» في قيود...', 'info');
         addDeBtn.click();
         return;
       }
-      // 2) Try clicking "الإهلاك" in sidebar/menu
       const depMenuLink = Array.from(document.querySelectorAll('a')).find((a) => {
         const t = normAr(a.textContent);
         const h = String(a.getAttribute('href') || '');
@@ -296,7 +321,6 @@
         depMenuLink.click();
         return;
       }
-      // 3) Expand "الأصول الثابتة" in sidebar first, then click "الإهلاك"
       const faMenu = findLinkByText(['الأصول الثابتة', 'الاصول الثابتة', 'Fixed Assets']);
       if (faMenu) {
         showBanner('جاري فتح قائمة «الأصول الثابتة ← الإهلاك»...', 'info');
@@ -312,37 +336,68 @@
           return;
         }
       }
-
-      showBanner('افتح شاشة «الأصول الثابتة ← الإهلاك ← إهلاك جديد» في قيود، ثم اضغط أيقونة الإضافة لحفظ رابطها تلقائياً.', 'warn');
+      showBanner('افتح شاشة «الأصول الثابتة ← الإهلاك ← إهلاك جديد» في قيود ثم أعد المحاولة.', 'warn');
       return;
     }
 
-    // We ARE on Qoyod's "إهلاك جديد" screen -> save this exact URL automatically for all future runs!
+    // Save exact DE creation URL for all future runs
     await chrome.runtime.sendMessage({ type: 'OFOQ_SET_DE_URL', url: window.location.href });
 
-    const qoyodRef = detectReferenceValue();
-    showBanner(`جاري تعبئة شاشة «إهلاك جديد» (${qoyodRef || 'DE'} • ${pendingJob.assetName})...`, 'info');
+    // Scope ALL control discovery strictly inside the DE form!
+    const allSelects = Array.from(form.querySelectorAll('select'));
+    const allVisibleInputs = Array.from(
+      form.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"])')
+    ).filter(isVisible);
 
-    // 1) Asset Classification
-    const pickedCat = await setNativeSelectValue(catSelect, [
+    // Grab DE reference (e.g., DE85) from the reference input
+    const refInput =
+      findControlInRow(form, ['الرقم المرجعي', 'reference'], ['الرقم المرجعي'], 'input') ||
+      allVisibleInputs.find((i) => /^DE\d+$/i.test((i.value || '').trim()));
+    const qoyodRef = refInput && refInput.value ? refInput.value.trim() : null;
+
+    // 1) Asset Classification select
+    const catSelect =
+      findControlInRow(form, ['تصنيف الأصل', 'تصنيف الاصل'], ['تصنيف الاصل', 'classification'], 'select') ||
+      allSelects[0] ||
+      null;
+
+    // 2) Asset Name select
+    const assetSelect =
+      findControlInRow(form, ['اسم الأصل', 'اسم الاصل'], ['اسم الاصل', 'asset name'], 'select') ||
+      allSelects[1] ||
+      null;
+
+    // 3) Period Type select
+    const periodTypeSelect =
+      findControlInRow(form, ['نوع فترة الإهلاك', 'نوع فتره الاهلاك'], ['فتره الاهلاك', 'period'], 'select') ||
+      allSelects[2] ||
+      null;
+
+    // 4) From & To Date inputs (STRICT exact label match for 'من' / 'إلى', falling back to the 2 non-reference inputs!)
+    const nonRefInputs = allVisibleInputs.filter((i) => i !== refInput);
+    const fromInput =
+      findControlInRow(form, ['من', 'from'], [], 'input') ||
+      nonRefInputs.find((i) => /from|start/i.test(`${i.name} ${i.id}`)) ||
+      nonRefInputs[0] ||
+      null;
+    const toInput =
+      findControlInRow(form, ['إلى', 'الى', 'to'], [], 'input') ||
+      nonRefInputs.find((i) => i !== fromInput && /to|end/i.test(`${i.name} ${i.id}`)) ||
+      nonRefInputs.find((i) => i !== fromInput) ||
+      null;
+
+    showBanner(`جاري تعبئة ${qoyodRef || 'DE'} (${pendingJob.assetName} • ${pendingJob.fromDate} ← ${pendingJob.toDate})...`, 'info');
+
+    // Fill Step 1: Classification
+    const pickedCat = await setSelectValue(catSelect, [
       pendingJob.classification || 'سيارات',
       'سيارات',
       'Fleet',
       'Vehicles',
     ]);
-    await chrome.runtime.sendMessage({
-      type: 'OFOQ_JOB_STATUS',
-      step: 'classification',
-      message: `تم اختيار تصنيف الأصل: ${pickedCat || pendingJob.classification}`,
-    });
+    await sleep(1300); // Wait for Qoyod AJAX to load cars under the chosen classification
 
-    await sleep(1200);
-
-    // 2) Asset Name
-    const assetSelect =
-      findControlByLabelPatterns(['اسم الأصل', 'اسم الاصل', 'asset name'], 'select') ||
-      document.querySelector('select[name*="asset"]');
-
+    // Fill Step 2: Asset Name ("جميع الأصول" or exact single car!)
     let pickedAsset = null;
     if (assetSelect) {
       const wantedAssetCandidates =
@@ -351,41 +406,28 @@
           : ['جميع الأصول', 'جميع الاصول', 'All Assets', 'الكل'];
 
       for (let attempt = 0; attempt < 6; attempt += 1) {
-        pickedAsset = await setNativeSelectValue(assetSelect, wantedAssetCandidates);
+        pickedAsset = await setSelectValue(assetSelect, wantedAssetCandidates);
         if (pickedAsset) break;
         await sleep(500);
       }
     }
 
-    // 3) Depreciation Period Type
-    const periodTypeSelect =
-      findControlByLabelPatterns(['نوع فترة الإهلاك', 'نوع فتره الاهلاك', 'depreciation period'], 'select') ||
-      document.querySelector('select[name*="period"], select[name*="type"]');
+    // Fill Step 3: Period Type ("يومى" / "يومي" / "شهري")
+    const pickedPeriod = await setSelectValue(periodTypeSelect, [
+      pendingJob.periodTypeLabel || 'يومي',
+      pendingJob.calcMethod === 'equal_12' ? 'شهري' : 'يومي',
+      'يومى',
+      'Daily',
+      'Monthly',
+    ]);
+    await sleep(400);
 
-    if (periodTypeSelect) {
-      await setNativeSelectValue(periodTypeSelect, [
-        pendingJob.periodTypeLabel || 'يومي',
-        pendingJob.calcMethod === 'equal_12' ? 'شهري' : 'يومي',
-        'Daily',
-        'Monthly',
-      ]);
-      await sleep(350);
-    }
-
-    // 4) From / To Dates
-    let fromInput = findControlByLabelPatterns(['من', 'from'], 'input');
-    let toInput = findControlByLabelPatterns(['إلى', 'الى', 'to'], 'input');
-    if (!fromInput || !toInput) {
-      const dateInputs = Array.from(
-        document.querySelectorAll('input[type="date"], input[name*="from"], input[name*="start"], input[name*="to"], input[name*="end"], input.datepicker')
-      ).filter((i) => i.offsetParent !== null);
-      if (!fromInput && dateInputs[0]) fromInput = dateInputs[0];
-      if (!toInput && dateInputs[1]) toInput = dateInputs[1];
-    }
-
+    // Fill Step 4: From & To dates
     const fromOk = await setDateInputValue(fromInput, pendingJob.fromDate);
     const toOk = await setDateInputValue(toInput, pendingJob.toDate);
-    const saveBtn = findSaveButton();
+    await sleep(250);
+
+    const statusSummary = `التصنيف:${pickedCat ? '✓' : '✗'} | الأصل:${pickedAsset ? '✓' : '✗'} | الفترة:${pickedPeriod ? '✓' : '✗'} | من:${fromOk ? '✓' : '✗'} | إلى:${toOk ? '✓' : '✗'}`;
 
     const missing = [];
     if (!pickedCat) missing.push('تصنيف الأصل');
@@ -394,32 +436,37 @@
     if (!toOk) missing.push('إلى');
 
     if (missing.length) {
-      showBanner(`تمت تعبئة باقي الحقول — يرجى مراجعة (${missing.join('، ')}) ثم اضغط «حفظ»`, 'warn', true);
+      showBanner(`توقف للمراجعة (${statusSummary}) — يرجى إكمال: ${missing.join('، ')} ثم اضغط «حفظ»`, 'warn', true);
       if (saveBtn) {
         saveBtn.style.outline = '4px solid #c88a2b';
-        saveBtn.style.boxShadow = '0 0 0 6px rgba(200,138,43,0.35)';
+        saveBtn.style.boxShadow = '0 0 0 6px rgba(200,138,43,0.4)';
+        saveBtn.addEventListener(
+          'click',
+          async () => {
+            await chrome.storage.local.set({
+              pendingJob: { ...pendingJob, qoyodRef, status: 'submitted', submittedFromUrl: window.location.href },
+            });
+          },
+          { once: true }
+        );
       }
       return;
     }
 
-    const updatedJob = { ...pendingJob, qoyodRef: qoyodRef || null };
+    const updatedJob = {
+      ...pendingJob,
+      qoyodRef: qoyodRef || null,
+      submittedFromUrl: window.location.href,
+    };
 
     if (pendingJob.autoSave && saveBtn) {
       updatedJob.status = 'submitted';
       await chrome.storage.local.set({ pendingJob: updatedJob });
-      showBanner(
-        `✅ تمت تعبئة جميع الحقول (${qoyodRef || 'DE'} • ${pickedAsset || pendingJob.assetName}) — جاري الحفظ في قيود...`,
-        'success',
-        false
-      );
+      showBanner(`✅ ${statusSummary} — جاري الحفظ الآن في قيود (${qoyodRef || 'DE'})...`, 'success', false);
       await sleep(500);
       saveBtn.click();
     } else {
-      showBanner(
-        `✅ تمت تعبئة جميع الحقول (${qoyodRef || 'DE'} • ${pickedAsset || pendingJob.assetName}) — اضغط «حفظ» الآن للتأكيد`,
-        'success',
-        true
-      );
+      showBanner(`✅ جاهز (${statusSummary}) — اضغط «حفظ» الآن للتأكيد`, 'success', true);
       if (saveBtn) {
         saveBtn.style.outline = '4px solid #c88a2b';
         saveBtn.style.boxShadow = '0 0 0 6px rgba(200,138,43,0.4)';

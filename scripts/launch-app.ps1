@@ -2,7 +2,7 @@ $ErrorActionPreference = 'SilentlyContinue'
 $projectDir = Split-Path -Parent $PSScriptRoot
 $port = 3001
 $url = "http://localhost:$port"
-$expectedVersion = '1.6.0'
+$expectedVersion = '1.6.1'
 
 function Test-HealthyServer {
   try {
