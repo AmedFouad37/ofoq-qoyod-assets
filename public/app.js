@@ -37,6 +37,8 @@ const state = {
   activeRunDetail: null,
   pdfFilename: 'ofoq-report.pdf',
   deferredInstallPrompt: null,
+  extensionReady: false,
+  extensionDeUrl: '',
   sessionCheckTimer: null,
   previewTimer: null,
 };
@@ -856,9 +858,12 @@ async function openConfirmModalForPayload(payload) {
       ? `مساعد الإهلاك الرسمي (سيارة واحدة) — شاشة قيود`
       : `مساعد الإهلاك الرسمي (دفعة واحدة) — ${plan.period.periodLabel}`;
 
-    $('btn-open-qoyod-de-screen').href = getQoyodDepreciationUrl();
+    $('btn-open-qoyod-de-screen').href = state.extensionDeUrl || getQoyodDepreciationUrl();
     $('qoyod-de-ref').value = '';
     $('qoyod-verify-feedback').hidden = true;
+    $('ext-auto-panel').hidden = !state.extensionReady;
+    $('ext-install-hint').hidden = state.extensionReady;
+    window.postMessage({ type: 'OFOQ_APP_PING' }, window.location.origin);
 
     const renderRow = (label, value, copyVal = null, isLtr = false) => `
       <div class="qoyod-guide-row">
@@ -1655,6 +1660,81 @@ function bindEvents() {
     openConfirmModalForPayload(getDepreciationFormPayload());
   });
   $('btn-confirm-post-qoyod').addEventListener('click', executePendingDepreciationRun);
+
+  $('btn-run-ext-auto').addEventListener('click', () => {
+    const plan = state.pendingConfirmPlan;
+    if (!plan) return;
+    const guide = plan.qoyodFormGuide || {};
+    const firstLine = (plan.lines || [])[0] || {};
+    const fb = $('qoyod-verify-feedback');
+    fb.className = 'alert-box alert-success';
+    fb.textContent = '⚡ جاري تشغيل الترحيل الأوتوماتيك في شاشة «إهلاك جديد» بقيود...';
+    fb.hidden = false;
+
+    window.postMessage(
+      {
+        type: 'OFOQ_APP_START_DE_JOB',
+        job: {
+          runMode: plan.runMode,
+          calcMethod: plan.calcMethod,
+          classification: guide.classification || 'سيارات',
+          assetName: guide.assetName || 'جميع الأصول',
+          assetNameEn: plan.runMode === 'single' ? firstLine.assetNameEn || '' : '',
+          sku: plan.runMode === 'single' ? firstLine.sku || '' : '',
+          periodTypeLabel: guide.periodTypeLabel || 'يومي',
+          fromDate: guide.fromDate || plan.period.fromDate,
+          toDate: guide.toDate || plan.period.toDate,
+          expectedAmount: plan.totalAmount,
+          autoSave: Boolean($('ext-auto-save')?.checked),
+          qoyodUrl: state.extensionDeUrl || getQoyodDepreciationUrl(),
+        },
+      },
+      window.location.origin
+    );
+  });
+
+  // Listen to Chrome Extension Bridge messages
+  window.addEventListener('message', (event) => {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.type === 'OFOQ_EXT_READY') {
+      state.extensionReady = true;
+      if (data.qoyodDeUrl) state.extensionDeUrl = data.qoyodDeUrl;
+      if ($('ext-auto-panel')) $('ext-auto-panel').hidden = false;
+      if ($('ext-install-hint')) $('ext-install-hint').hidden = true;
+      return;
+    }
+
+    if (data.type === 'OFOQ_EXT_JOB_PROGRESS') {
+      const fb = $('qoyod-verify-feedback');
+      if (fb) {
+        fb.className = 'alert-box alert-success';
+        fb.textContent = `⚡ ${data.message || 'جاري التنفيذ في قيود...'}`;
+        fb.hidden = false;
+      }
+      return;
+    }
+
+    if (data.type === 'OFOQ_EXT_JOB_DONE') {
+      const r = data.result || {};
+      const fb = $('qoyod-verify-feedback');
+      if (r.ok) {
+        if (r.qoyodRef && $('qoyod-de-ref')) $('qoyod-de-ref').value = r.qoyodRef;
+        showToast(r.message || 'تم الحفظ في شاشة قيود بنجاح! جاري مزامنة الأرصدة...', 4000);
+        // Automatically verify live Qoyod balance jump & advance next due month!
+        setTimeout(() => {
+          if (state.pendingConfirmPlan) executePendingDepreciationRun();
+          else loadFixedAssets(true);
+        }, 900);
+      } else if (fb && !r.cancelled) {
+        fb.className = 'alert-box alert-warning';
+        fb.textContent = r.message || 'يرجى مراجعة شاشة قيود.';
+        fb.hidden = false;
+      }
+    }
+  });
 
   $('confirm-run-body').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-copy-val]');

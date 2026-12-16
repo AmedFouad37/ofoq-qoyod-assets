@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>أفق البناء — ربط شاشة إهلاك قيود</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 330px;
+      font-family: 'Segoe UI', Tahoma, sans-serif;
+      background: #f3f6fa;
+      color: #0f2942;
+      padding: 14px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 2px solid #c88a2b;
+    }
+    .head img { width: 40px; height: 40px; border-radius: 10px; }
+    .head h1 { margin: 0; font-size: 14.5px; }
+    .head p { margin: 2px 0 0; font-size: 11.5px; color: #667b90; }
+    label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 4px; color: #3d5268; }
+    input {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1.5px solid #c2cedc;
+      border-radius: 8px;
+      font-size: 12px;
+      direction: ltr;
+      margin-bottom: 8px;
+    }
+    .btn {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 9px;
+      border: none;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      margin-bottom: 7px;
+      font-family: inherit;
+    }
+    .btn-primary { background: #0f2942; color: #fff; }
+    .btn-gold { background: #c88a2b; color: #0f2942; }
+    .btn-sec { background: #e8eef5; color: #0f2942; }
+    .status {
+      font-size: 12px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #e8f5ee;
+      color: #146c43;
+      margin-top: 6px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <img src="../icons/icon-48.png" alt="أفق البناء">
+    <div>
+      <h1>أفق البناء — جسر إهلاك قيود</h1>
+      <p>ترحيل تلقائي لشاشة «إهلاك جديد» (DE)</p>
+    </div>
+  </div>
+
+  <label for="de-url">رابط شاشة «إهلاك جديد» في قيود:</label>
+  <input type="url" id="de-url" placeholder="https://www.qoyod.com/tenant/depreciations/new">
+
+  <button type="button" id="btn-use-current" class="btn btn-gold">📌 اعتماد رابط تبويب قيود المفتوح الآن</button>
+  <button type="button" id="btn-save-url" class="btn btn-sec">حفظ الرابط</button>
+  <button type="button" id="btn-open-app" class="btn btn-primary">🌐 فتح تطبيق أفق البناء</button>
+
+  <div id="status" class="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
