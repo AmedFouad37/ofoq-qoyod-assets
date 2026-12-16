@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ofoq-assets-v1.4.0';
+const CACHE_NAME = 'ofoq-assets-v1.5.0';
 const STATIC_ASSETS = ['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/logo.png', '/offline.html'];
 
 self.addEventListener('install', (event) => {

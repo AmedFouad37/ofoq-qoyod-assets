@@ -802,8 +802,8 @@ function renderDepreciationPreview(plan) {
     execBtn.disabled = !allowed || plan.totalAmount <= 0;
     execBtn.textContent =
       plan.runMode === 'single'
-        ? `🚗 فتح شاشة «إهلاك جديد» بقيود لهذه السيارة (${fmtMoneyWithCur(plan.totalAmount)})`
-        : `🔗 فتح شاشة «إهلاك جديد» بقيود لـ ${plan.period.periodLabel} دفعة واحدة (${fmtMoneyWithCur(plan.totalAmount)})`;
+        ? `🚗 عرض ملخص الأمر والترحيل لهذه السيارة (${fmtMoneyWithCur(plan.totalAmount)})`
+        : `📦 عرض ملخص الأمر والترحيل لـ ${plan.period.periodLabel} (${plan.lines.length} أصل — ${fmtMoneyWithCur(plan.totalAmount)})`;
   }
 
   if (plan?.skipped && plan.skipped.length) {
@@ -855,47 +855,130 @@ async function openConfirmModalForPayload(payload) {
 
     const isSingle = plan.runMode === 'single';
     $('confirm-run-title').textContent = isSingle
-      ? `مساعد الإهلاك الرسمي (سيارة واحدة) — شاشة قيود`
-      : `مساعد الإهلاك الرسمي (دفعة واحدة) — ${plan.period.periodLabel}`;
+      ? `ملخص أمر الترحيل — أصل منفرد (${plan.period.periodLabel})`
+      : `ملخص أمر الترحيل — دفعة واحدة (${plan.lines.length} أصل • ${plan.period.periodLabel})`;
 
     $('btn-open-qoyod-de-screen').href = state.extensionDeUrl || getQoyodDepreciationUrl();
     $('qoyod-de-ref').value = '';
     $('qoyod-verify-feedback').hidden = true;
     $('ext-auto-panel').hidden = !state.extensionReady;
-    $('ext-install-hint').hidden = state.extensionReady;
+    if ($('ext-install-hint')) $('ext-install-hint').hidden = state.extensionReady;
+
+    const directBtn = $('btn-direct-post-now');
+    directBtn.disabled = false;
+    directBtn.textContent = isSingle
+      ? `▶ تأكيد وترحيل هذه السيارة الآن إلى قيود (${fmtMoneyWithCur(plan.totalAmount)})`
+      : `▶ تأكيد وترحيل ${plan.lines.length} أصل الآن إلى قيود (${fmtMoneyWithCur(plan.totalAmount)})`;
+
     window.postMessage({ type: 'OFOQ_APP_PING' }, window.location.origin);
 
-    const renderRow = (label, value, copyVal = null, isLtr = false) => `
-      <div class="qoyod-guide-row">
-        <div>
-          <span class="g-label">${escapeHtml(label)}</span>
-          <span class="g-val ${isLtr ? 'num' : ''}">${escapeHtml(value)}</span>
-        </div>
-        ${
-          copyVal !== null
-            ? `<button type="button" class="btn-secondary btn-sm" data-copy-val="${escapeHtml(copyVal)}">نسخ</button>`
-            : ''
-        }
-      </div>
-    `;
+    const jeRows = [
+      ...plan.debitAmounts.map(
+        (d) => `<tr><td><strong>${escapeHtml(d.code)} — ${escapeHtml(d.name)}</strong></td><td><span class="badge badge-info">مدين</span></td><td class="num"><strong>${fmtMoney(d.amount)}</strong></td><td class="num">—</td></tr>`
+      ),
+      ...plan.creditAmounts.map(
+        (c) => `<tr><td><strong>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</strong></td><td><span class="badge badge-warning">دائن</span></td><td class="num">—</td><td class="num"><strong>${fmtMoney(c.amount)}</strong></td></tr>`
+      ),
+    ].join('');
+
+    const previewItemsHtml = plan.lines
+      .slice(0, 5)
+      .map(
+        (l) => `<li><strong>${escapeHtml(l.assetName)}</strong> (${l.annualRate}% • ${l.activeDays} يوم): <strong class="num">${fmtMoneyWithCur(l.calculatedAmount)}</strong></li>`
+      )
+      .join('');
+    const moreCount = Math.max(0, plan.lines.length - 5);
 
     $('confirm-run-body').innerHTML = `
-      <div class="alert-box alert-success" style="margin-bottom:0">
-        <strong>إهلاك رسمي عبر شاشة قيود (بدون قيد يدوي):</strong>
-        أدخل القيم التالية في شاشة <strong>الأصول الثابتة / الإهلاك / إهلاك جديد</strong> في قيود واضغط <strong>حفظ</strong>، ثم ارجع هنا واضغط <strong>«تم الحفظ في قيود — تحقّق ومزامنة»</strong>.
-      </div>
       <div class="qoyod-guide-grid">
-        ${renderRow('تصنيف الأصل *', guide.classification, guide.classification)}
-        ${renderRow('اسم الأصل *', guide.assetName, guide.assetName)}
-        ${renderRow('نوع فترة الإهلاك *', guide.periodTypeLabel, null)}
-        ${renderRow('الفترة — من *', guide.fromDate, guide.fromDate, true)}
-        ${renderRow('الفترة — إلى *', guide.toDate, guide.toDate, true)}
-        ${renderRow('قيمة الإهلاك المتوقعة للمطابقة', fmtMoneyWithCur(guide.expectedAmount), String(guide.expectedAmount), true)}
+        <div class="qoyod-guide-row">
+          <div><span class="g-label">نطاق الترحيل</span><span class="g-val">${isSingle ? `🚗 أصل منفرد: ${escapeHtml(guide.assetName)}` : `📦 دفعة واحدة (${plan.lines.length} أصل — ${escapeHtml(guide.classification)})`}</span></div>
+        </div>
+        <div class="qoyod-guide-row">
+          <div><span class="g-label">الشهر والفترة</span><span class="g-val">${escapeHtml(plan.period.periodLabel)} (<span class="num">${escapeHtml(guide.fromDate)}</span> ← <span class="num">${escapeHtml(guide.toDate)}</span>)</span></div>
+        </div>
+        <div class="qoyod-guide-row" style="background:#fdf6e7;border-color:#ecc97b">
+          <div><span class="g-label">إجمالي قيمة الإهلاك للترحيل</span><span class="g-val num" style="font-size:19px;color:#0f2942">${fmtMoneyWithCur(plan.totalAmount)}</span></div>
+          <span class="badge badge-success">متوازن ✓</span>
+        </div>
+      </div>
+
+      <div style="font-size:12.5px;color:#3d5268;background:#f8fafc;border:1px solid #dce3ec;border-radius:10px;padding:9px 12px">
+        <strong>الأصول المشمولة (${plan.lines.length}):</strong>
+        <ul style="margin:5px 0 0;padding-inline-start:18px;line-height:1.65">
+          ${previewItemsHtml}
+          ${moreCount > 0 ? `<li>... و <strong>${moreCount}</strong> أصول أخرى مشمولة في نفس الدفعة</li>` : ''}
+        </ul>
+      </div>
+
+      <div class="table-wrap" style="margin-bottom:0">
+        <table class="data-table">
+          <thead><tr><th>الحساب في قيود</th><th>الطرف</th><th>مدين</th><th>دائن</th></tr></thead>
+          <tbody>${jeRows}</tbody>
+          <tfoot>
+            <tr class="total-row">
+              <td colspan="2">الإجمالي</td>
+              <td class="num">${fmtMoneyWithCur(plan.totalAmount)}</td>
+              <td class="num">${fmtMoneyWithCur(plan.totalAmount)}</td>
+            </tr>
+          </tfoot>
+        </table>
       </div>
     `;
     $('confirm-run-modal').hidden = false;
   } catch (err) {
-    showToast(err.message || 'تعذر تجهيز بيانات شاشة قيود.');
+    showToast(err.message || 'تعذر تجهيز ملخص أمر الترحيل.');
+  }
+}
+
+async function executeDirectPostToQoyod() {
+  if (!state.pendingConfirmRequest) return;
+  const btn = $('btn-direct-post-now');
+  const fb = $('qoyod-verify-feedback');
+  btn.disabled = true;
+  btn.textContent = '⏳ جاري الترحيل الفوري إلى قيود...';
+  fb.hidden = true;
+
+  try {
+    const res = await apiFetch('/api/depreciation/run', {
+      method: 'POST',
+      body: JSON.stringify(state.pendingConfirmRequest),
+    });
+
+    $('confirm-run-modal').hidden = true;
+    state.snapshot = res.snapshot;
+    state.pendingConfirmRequest = null;
+    state.pendingConfirmPlan = null;
+
+    const stillHas = (state.snapshot.availableMonths || []).find(
+      (m) => m.monthKey === state.targetMonth && m.dueCount > 0
+    );
+    if (!stillHas) {
+      state.targetMonth = state.snapshot.summary?.nextDueMonthKey || state.targetMonth;
+    }
+    selectAllDueForMonth(state.targetMonth);
+
+    renderSpotlight();
+    renderKpis();
+    renderAssetsList();
+    syncDepreciationControlsFromSnapshot();
+    renderRunsHistory();
+    if (state.currentTab === 'depreciation') scheduleDepreciationPreview(true);
+
+    const jeId = res.run?.qoyodJournalEntryId;
+    showToast(
+      jeId
+        ? `✓ تم الترحيل بنجاح إلى قيود! رقم القيد: #${jeId} — تم تحديث الشهر المستحق التالي`
+        : '✓ تم ترحيل الإهلاك إلى قيود بنجاح!',
+      6000
+    );
+  } catch (err) {
+    fb.className = 'alert-box alert-error';
+    fb.textContent = err.message || 'تعذر تنفيذ الترحيل إلى قيود.';
+    fb.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '▶ تأكيد وترحيل الإهلاك الآن إلى قيود';
   }
 }
 
@@ -1659,6 +1742,7 @@ function bindEvents() {
   $('btn-execute-depreciation').addEventListener('click', () => {
     openConfirmModalForPayload(getDepreciationFormPayload());
   });
+  $('btn-direct-post-now').addEventListener('click', executeDirectPostToQoyod);
   $('btn-confirm-post-qoyod').addEventListener('click', executePendingDepreciationRun);
 
   $('btn-run-ext-auto').addEventListener('click', () => {

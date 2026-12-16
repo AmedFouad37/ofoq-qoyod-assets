@@ -124,7 +124,18 @@
     return score;
   }
 
-  function setNativeSelectValue(selectEl, wantedCandidates) {
+  let fidCounter = 0;
+  async function triggerMainWorld(el, value, isDate = false) {
+    if (!el) return;
+    fidCounter += 1;
+    const fid = `ofoq-${Date.now()}-${fidCounter}`;
+    el.setAttribute('data-ofoq-fid', fid);
+    try {
+      await chrome.runtime.sendMessage({ type: 'OFOQ_MAIN_TRIGGER', fid, value, isDate });
+    } catch {}
+  }
+
+  async function setNativeSelectValue(selectEl, wantedCandidates) {
     if (!selectEl || selectEl.tagName !== 'SELECT') return null;
     const opts = Array.from(selectEl.options || []).filter((o) => !o.disabled && String(o.value).trim() !== '');
     if (!opts.length) return null;
@@ -147,12 +158,12 @@
     bestOpt.selected = true;
     selectEl.dispatchEvent(new Event('input', { bubbles: true }));
     selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    await triggerMainWorld(selectEl, bestOpt.value, false);
     return bestOpt.textContent.trim();
   }
 
-  function setDateInputValue(inputEl, isoDate) {
+  async function setDateInputValue(inputEl, isoDate) {
     if (!inputEl) return false;
-    // Detect DD-MM-YYYY or DD/MM/YYYY if Qoyod text datepicker expects it, else YYYY-MM-DD
     const ph = String(inputEl.placeholder || inputEl.value || '').trim();
     let valToSet = isoDate;
     if (inputEl.type !== 'date') {
@@ -172,6 +183,7 @@
     inputEl.dispatchEvent(new Event('input', { bubbles: true }));
     inputEl.dispatchEvent(new Event('change', { bubbles: true }));
     inputEl.dispatchEvent(new Event('blur', { bubbles: true }));
+    await triggerMainWorld(inputEl, valToSet, true);
     return true;
   }
 
@@ -266,7 +278,7 @@
     return;
   }
 
-  const pickedCat = setNativeSelectValue(catSelect, [
+  const pickedCat = await setNativeSelectValue(catSelect, [
     pendingJob.classification || 'سيارات',
     'سيارات',
     'Fleet',
@@ -278,10 +290,8 @@
     message: `تم اختيار تصنيف الأصل: ${pickedCat || pendingJob.classification}`,
   });
 
-  // Wait for Qoyod AJAX to populate the Asset Name dropdown after Classification changes
-  await sleep(1100);
+  await sleep(1200);
 
-  // 3) Select Asset Name ("اسم الأصل") -> "جميع الأصول" OR specific car!
   const assetSelect =
     findControlByLabelPatterns(['اسم الأصل', 'اسم الاصل', 'asset name'], 'select') ||
     document.querySelector('select[name*="asset"]');
@@ -294,32 +304,29 @@
         : ['جميع الأصول', 'جميع الاصول', 'All Assets', 'الكل'];
 
     for (let attempt = 0; attempt < 6; attempt += 1) {
-      pickedAsset = setNativeSelectValue(assetSelect, wantedAssetCandidates);
+      pickedAsset = await setNativeSelectValue(assetSelect, wantedAssetCandidates);
       if (pickedAsset) break;
       await sleep(500);
     }
   }
 
-  // 4) Select Period Type ("نوع فترة الإهلاك") -> "يومي" or "شهري"
   const periodTypeSelect =
     findControlByLabelPatterns(['نوع فترة الإهلاك', 'نوع فتره الاهلاك', 'depreciation period'], 'select') ||
     document.querySelector('select[name*="period"], select[name*="type"]');
 
   if (periodTypeSelect) {
-    setNativeSelectValue(periodTypeSelect, [
+    await setNativeSelectValue(periodTypeSelect, [
       pendingJob.periodTypeLabel || 'يومي',
       pendingJob.calcMethod === 'equal_12' ? 'شهري' : 'يومي',
       'Daily',
       'Monthly',
     ]);
-    await sleep(300);
+    await sleep(350);
   }
 
-  // 5) Fill From Date ("من") and To Date ("إلى")
   let fromInput = findControlByLabelPatterns(['من', 'from'], 'input');
   let toInput = findControlByLabelPatterns(['إلى', 'الى', 'to'], 'input');
 
-  // Fallback: locate the two visible date/text inputs near "الفترة"
   if (!fromInput || !toInput) {
     const dateInputs = Array.from(
       document.querySelectorAll('input[type="date"], input[name*="from"], input[name*="start"], input[name*="to"], input[name*="end"], input.datepicker')
@@ -328,8 +335,8 @@
     if (!toInput && dateInputs[1]) toInput = dateInputs[1];
   }
 
-  const fromOk = setDateInputValue(fromInput, pendingJob.fromDate);
-  const toOk = setDateInputValue(toInput, pendingJob.toDate);
+  const fromOk = await setDateInputValue(fromInput, pendingJob.fromDate);
+  const toOk = await setDateInputValue(toInput, pendingJob.toDate);
 
   const saveBtn = findSaveButton();
   const missing = [];
@@ -354,31 +361,12 @@
     updatedJob.status = 'submitted';
     await chrome.storage.local.set({ pendingJob: updatedJob });
     showBanner(
-      `تمت تعبئة جميع الحقول بنجاح (${qoyodRef || 'DE'} • ${pickedAsset || pendingJob.assetName}) — جاري الضغط على «حفظ» تلقائياً...`,
+      `تمت تعبئة جميع الحقول بنجاح (${qoyodRef || 'DE'} • ${pickedAsset || pendingJob.assetName}) — جاري الضغط على «حفظ»...`,
       'success',
       false
     );
-    await sleep(450);
+    await sleep(500);
     saveBtn.click();
-
-    // If Qoyod submits via AJAX without page reload, verify after 3.5s
-    setTimeout(async () => {
-      const check = await chrome.storage.local.get('pendingJob');
-      if (check.pendingJob && check.pendingJob.id === updatedJob.id) {
-        const hasErr = Boolean(document.querySelector('.alert-danger, .error-explanation, .field_with_errors'));
-        if (!hasErr) {
-          await chrome.runtime.sendMessage({
-            type: 'OFOQ_JOB_STATUS',
-            done: true,
-            ok: true,
-            autoSaved: true,
-            qoyodRef: qoyodRef || null,
-            returnToApp: true,
-            message: `تم حفظ الإهلاك الرسمي (${qoyodRef || 'DE'}) في قيود بنجاح!`,
-          });
-        }
-      }
-    }, 3500);
   } else {
     // Pause on Save button for 1-click user confirmation, and auto-sync right after click!
     showBanner(

@@ -91,6 +91,35 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      if (msg.type === 'OFOQ_MAIN_TRIGGER' && sender.tab?.id && msg.fid) {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: sender.tab.id },
+            world: 'MAIN',
+            args: [msg.fid, msg.value, Boolean(msg.isDate)],
+            func: (fid, val, isDate) => {
+              const el = document.querySelector(`[data-ofoq-fid="${fid}"]`);
+              if (!el) return;
+              try {
+                if (window.jQuery) {
+                  const $el = window.jQuery(el);
+                  $el.val(val);
+                  if (isDate && typeof $el.datepicker === 'function') {
+                    try { $el.datepicker('update', val); } catch {}
+                  }
+                  $el.trigger('input').trigger('change').trigger('select2:select');
+                  if (typeof $el.selectpicker === 'function') {
+                    try { $el.selectpicker('refresh'); } catch {}
+                  }
+                }
+              } catch {}
+            },
+          });
+        } catch {}
+        sendResponse({ ok: true });
+        return;
+      }
+
       if (msg.type === 'OFOQ_CANCEL_JOB') {
         const { pendingJob } = await chrome.storage.local.get('pendingJob');
         const appTabId = pendingJob?.appTabId || null;
