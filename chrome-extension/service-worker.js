@@ -43,7 +43,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === 'OFOQ_GET_CONFIG') {
         const qoyodDeUrl = (await getSavedDeUrl()) || DEFAULT_DE_URL;
         const { pendingJob = null, lastResult = null } = await chrome.storage.local.get(['pendingJob', 'lastResult']);
-        sendResponse({ ok: true, version: '1.2.0', qoyodDeUrl, pendingJob, lastResult });
+        sendResponse({ ok: true, version: '1.3.1', qoyodDeUrl, pendingJob, lastResult });
         return;
       }
 
@@ -100,6 +100,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         job.qoyodTabId = targetTab.id;
         await chrome.storage.local.set({ pendingJob: job });
+        if (targetTab.windowId) {
+          try {
+            await chrome.windows.update(targetTab.windowId, { focused: true });
+          } catch {}
+        }
         sendResponse({ ok: true, jobId: job.id, qoyodTabId: targetTab.id, targetUrl: targetTab.url || savedUrl || DEFAULT_DE_URL });
         return;
       }
@@ -122,7 +127,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
           if (msg.ok && msg.returnToApp && appTabId) {
             try {
-              await chrome.tabs.update(appTabId, { active: true });
+              const appTab = await chrome.tabs.update(appTabId, { active: true });
+              if (appTab?.windowId) {
+                await chrome.windows.update(appTab.windowId, { focused: true });
+              }
             } catch {}
           }
         } else {

@@ -1765,6 +1765,14 @@ function bindEvents() {
       },
       window.location.origin
     );
+
+    clearTimeout(state._extAckTimer);
+    state._extAckTimer = setTimeout(() => {
+      fb.className = 'alert-box alert-error';
+      fb.innerHTML =
+        'لم تستجب الإضافة خلال ثانيتين (يحدث ذلك بعد تحديث الإضافة قبل عمل F5). اضغط <strong>F5</strong> لإعادة تحميل الصفحة ثم أعد الضغط.';
+      fb.hidden = false;
+    }, 2500);
   });
 
   // Listen to Chrome Extension Bridge messages
@@ -1775,13 +1783,34 @@ function bindEvents() {
 
     if (data.type === 'OFOQ_EXT_READY') {
       state.extensionReady = true;
+      state.extensionVersion = data.version || '';
       if (data.qoyodDeUrl) state.extensionDeUrl = data.qoyodDeUrl;
       if ($('ext-status-badge')) {
-        $('ext-status-badge').textContent = 'جسر DE متصل';
+        $('ext-status-badge').textContent = `جسر DE v${data.version || '1'}`;
         $('ext-status-badge').className = 'status-pill status-live';
       }
-      if ($('ext-auto-panel')) $('ext-auto-panel').hidden = false;
+      if ($('ext-auto-panel')) {
+        $('ext-auto-panel').hidden = false;
+        $('ext-auto-panel').innerHTML = `<strong>🟢 إضافة الترحيل الأوتوماتيك في قيود (DE) متصلة وجاهزة! (الإصدار v${escapeHtml(data.version || '1')})</strong>`;
+      }
       if ($('ext-install-hint')) $('ext-install-hint').hidden = true;
+      return;
+    }
+
+    if (data.type === 'OFOQ_EXT_JOB_STARTED') {
+      clearTimeout(state._extAckTimer);
+      const fb = $('qoyod-verify-feedback');
+      if (!data.ok) {
+        if (fb) {
+          fb.className = 'alert-box alert-error';
+          fb.textContent = `تعذر تشغيل الإضافة: ${data.error || 'أعد تحميل الصفحة (F5) وجرب مرة أخرى.'}`;
+          fb.hidden = false;
+        }
+      } else if (fb) {
+        fb.className = 'alert-box alert-success';
+        fb.textContent = `⚡ تم فتح تبويب قيود (${data.targetUrl || 'qoyod.com'}) — جاري تعبئة وحفظ الإهلاك...`;
+        fb.hidden = false;
+      }
       return;
     }
 
