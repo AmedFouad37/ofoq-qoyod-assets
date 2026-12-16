@@ -1,12 +1,9 @@
 import {
   SUPER_ADMIN,
   PERM_LABELS,
-  ALL_PERMS_MASK,
   normalizePhone,
-  normalizeUserName,
   maskToPermissions,
   verifyActivationCode,
-  getAdminCode,
   setAdminCode,
   getSession,
   saveSession,
@@ -26,11 +23,17 @@ const state = {
   bootstrap: null,
   snapshot: null,
   currentTab: 'assets',
-  assetsFilter: 'active',
+  assetsFilter: 'depreciable',
   assetsSearch: '',
   historyFilter: 'app',
-  selectedDepIds: new Set(),
+  calcMethod: 'actual_days',
+  runMode: 'batch', // 'batch' | 'single'
+  targetMonth: '',
+  selectedAssetKeys: new Set(),
+  singleAssetKey: '',
   currentPlan: null,
+  pendingConfirmRequest: null, // { mode, assetKey?, targetMonth, selectedAssetKeys?, entryDate?, description?, calcMethod }
+  pendingConfirmPlan: null,
   activeRunDetail: null,
   pdfFilename: 'ofoq-report.pdf',
   sessionCheckTimer: null,
@@ -72,14 +75,13 @@ function fmtMoneyWithCur(val) {
 function fmtDateTime(iso) {
   if (!iso) return '—';
   try {
-    const d = new Date(iso);
-    return d.toLocaleString('ar-SA', { dateStyle: 'short', timeStyle: 'short' });
+    return new Date(iso).toLocaleString('ar-SA', { dateStyle: 'short', timeStyle: 'short' });
   } catch {
     return String(iso).slice(0, 16);
   }
 }
 
-function showToast(msg, durationMs = 3400) {
+function showToast(msg, durationMs = 3600) {
   const el = $('toast');
   el.textContent = msg;
   el.hidden = false;
@@ -119,6 +121,10 @@ function hasPerm(key) {
   if (!state.session) return false;
   if (isSuperAdminSession()) return true;
   return Boolean(state.session.permissions?.[key]);
+}
+
+function canRunAnyDepreciation() {
+  return hasPerm('runBatch') || hasPerm('runSingle');
 }
 
 function forceLogout(reason) {
@@ -163,9 +169,7 @@ async function checkSessionActiveWithServer() {
       saveSession(state.session);
       applyPermissionsToUI();
     }
-  } catch {
-    // Keep session on transient network error
-  }
+  } catch {}
   return true;
 }
 
@@ -177,23 +181,34 @@ function applyPermissionsToUI() {
     ? 'الأدمن الرئيسي'
     : hasPerm('admin')
     ? 'أدمن'
-    : hasPerm('runDepreciation')
-    ? 'محاسب إهلاك'
+    : hasPerm('runBatch') && hasPerm('runSingle')
+    ? 'إهلاك (دفعة + فردي)'
+    : hasPerm('runBatch')
+    ? 'إهلاك دفعة واحدة'
+    : hasPerm('runSingle')
+    ? 'إهلاك سيارة سيارة'
     : 'مشاهد';
 
   const tabPerms = {
-    assets: hasPerm('assets') || hasPerm('runDepreciation') || hasPerm('editRates'),
-    depreciation: hasPerm('runDepreciation'),
+    assets: hasPerm('assets') || canRunAnyDepreciation() || hasPerm('editRates'),
+    depreciation: canRunAnyDepreciation(),
     settings: hasPerm('settings'),
     admin: hasPerm('admin'),
   };
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {
-    const t = btn.dataset.tab;
-    btn.hidden = !tabPerms[t];
+    btn.hidden = !tabPerms[btn.dataset.tab];
   });
 
-  $('btn-go-run-dep').hidden = !tabPerms.depreciation;
+  $('btn-quick-batch-post').hidden = !hasPerm('runBatch');
+  $('btn-mode-batch').hidden = !hasPerm('runBatch');
+  $('btn-mode-single').hidden = !hasPerm('runSingle');
+
+  if (state.runMode === 'batch' && !hasPerm('runBatch') && hasPerm('runSingle')) {
+    setRunMode('single', false);
+  } else if (state.runMode === 'single' && !hasPerm('runSingle') && hasPerm('runBatch')) {
+    setRunMode('batch', false);
+  }
 
   if (!tabPerms[state.currentTab]) {
     const firstAllowed = Object.keys(tabPerms).find((k) => tabPerms[k]) || 'assets';
@@ -211,7 +226,7 @@ function switchTab(tabName) {
   });
 
   if (tabName === 'depreciation') {
-    renderDepreciationAssetSelector();
+    syncDepreciationControlsFromSnapshot();
     scheduleDepreciationPreview(true);
     renderRunsHistory();
   } else if (tabName === 'admin') {
@@ -223,7 +238,7 @@ function switchTab(tabName) {
 function updateBrandText() {
   $('auth-company-name').textContent = companyName();
   $('header-company-name').textContent = companyName();
-  document.title = `${companyName()} — الأصول الثابتة والإهلاك`;
+  document.title = `${companyName()} — الأصول القابلة للإهلاك`;
 }
 
 async function loadBootstrap() {
@@ -243,10 +258,11 @@ async function loadBootstrap() {
       $('demo-banner').hidden = false;
     }
 
-    // Populate Settings form
     $('settings-mode-text').textContent = data.mode === 'live' ? 'متصل بحساب قيود (LIVE)' : 'الوضع التجريبي (DEMO)';
     $('settings-masked-key').textContent = data.maskedApiKey || 'غير مُدخل';
-    $('settings-cloud-kv').textContent = data.persistentCloud ? 'مُفعّل (سحابي دائم)' : 'تخزين محلي / خادم';
+    $('settings-cloud-kv').textContent = data.persistentCloud
+      ? 'سحابي دائم (Redis + قيود) ✓'
+      : 'مباشر عبر قيود [OFOQ] ✓';
     $('set-api-base').value = data.apiBase || 'https://api.qoyod.com/2.0';
     $('set-company-name').value = data.settings?.companyName || 'شركة أفق البناء والأعمار';
     $('set-company-en').value = data.settings?.companyNameEn || 'Ofoq Al-Binaa & Al-Emar Co.';
@@ -267,28 +283,31 @@ async function loadFixedAssets(forceRefresh = false) {
   $('assets-error').hidden = true;
 
   try {
-    const data = await apiFetch(`/api/fixed-assets${forceRefresh ? '?refresh=1' : ''}`);
+    const params = new URLSearchParams();
+    if (forceRefresh) params.set('refresh', '1');
+    params.set('calcMethod', state.calcMethod);
+    const data = await apiFetch(`/api/fixed-assets?${params.toString()}`);
     state.snapshot = data;
 
-    // Initialize selectedDepIds on first load with enabled assets having cost > 0
-    if (state.selectedDepIds.size === 0) {
-      data.assets
-        .filter((a) => a.cost > 0 && a.profile.enabled)
-        .forEach((a) => state.selectedDepIds.add(a.id));
+    // Default targetMonth to earliest nextDueMonthKey
+    if (!state.targetMonth || !data.availableMonths.some((m) => m.monthKey === state.targetMonth)) {
+      state.targetMonth = data.summary?.nextDueMonthKey || '';
     }
+    selectAllDueForMonth(state.targetMonth);
 
+    renderSpotlight();
     renderKpis();
     renderAssetsList();
-    renderDepreciationAssetSelector();
+    syncDepreciationControlsFromSnapshot();
     renderRunsHistory();
     if (state.currentTab === 'depreciation') {
       scheduleDepreciationPreview(true);
     }
     if (forceRefresh) {
-      showToast('تمت مزامنة أرصدة الأصول والإهلاك من قيود بنجاح ✓');
+      showToast('تم تحديث كشف الأصول القابلة للإهلاك من قيود ✓');
     }
   } catch (err) {
-    $('assets-error').textContent = err.message || 'تعذر سحب الأصول الثابتة من قيود.';
+    $('assets-error').textContent = err.message || 'تعذر سحب الأصول القابلة للإهلاك من قيود.';
     $('assets-error').hidden = false;
   } finally {
     $('assets-loading').hidden = true;
@@ -296,13 +315,38 @@ async function loadFixedAssets(forceRefresh = false) {
   }
 }
 
+function selectAllDueForMonth(monthKey) {
+  state.selectedAssetKeys.clear();
+  if (!state.snapshot) return;
+  for (const it of state.snapshot.depreciableItems || []) {
+    if (it.profile.enabled && !it.isFullyDepreciated && !it.depreciatedMonths.includes(monthKey)) {
+      // Only auto-select assets already purchased by monthKey
+      if ((it.purchaseDate || '2000-01').slice(0, 7) <= monthKey) {
+        state.selectedAssetKeys.add(it.assetKey);
+      }
+    }
+  }
+}
+
+function renderSpotlight() {
+  const s = state.snapshot?.summary;
+  if (!s) return;
+  $('spot-next-month').textContent = s.nextDueMonthLabel || '—';
+  $('spot-next-meta').textContent = `تاريخ القيد المفترض: ${s.nextDueEntryDate || '—'} • عدد الأصول المستحقة: ${s.nextDueItemsCount} أصل`;
+  $('spot-next-amount').textContent = fmtMoneyWithCur(s.nextDueTotalAmount);
+
+  const quickBtn = $('btn-quick-batch-post');
+  quickBtn.textContent = `▶ ترحيل ${s.nextDueMonthLabel} دفعة واحدة (${fmtMoneyWithCur(s.nextDueTotalAmount)})`;
+  quickBtn.disabled = !(s.nextDueItemsCount > 0 && s.nextDueTotalAmount > 0);
+}
+
 function renderKpis() {
   const s = state.snapshot?.summary;
   if (!s) return;
   $('kpi-total-cost').textContent = fmtMoneyWithCur(s.totalCost);
-  $('kpi-assets-count').textContent = `${s.activeAssetsCount} أصول نشطة من ${s.totalAssetAccountsCount}`;
+  $('kpi-assets-count').textContent = `${s.activeAssetsCount} أصل قابل للإهلاك`;
   $('kpi-total-accum').textContent = fmtMoneyWithCur(s.totalAccumulated);
-  $('kpi-avg-pct').textContent = `نسبة الإهلاك الكلية: ${s.averageDepreciationPercent}%`;
+  $('kpi-avg-pct').textContent = `نسبة الإهلاك: ${s.averageDepreciationPercent}%`;
   $('kpi-total-nbv').textContent = fmtMoneyWithCur(s.totalNetBookValue);
   $('kpi-total-expense').textContent = fmtMoneyWithCur(s.totalExpenseBalance);
   $('kpi-last-sync').textContent = `آخر مزامنة: ${fmtDateTime(state.snapshot.syncedAt)}`;
@@ -317,30 +361,18 @@ function renderAssetsList() {
 
   const q = state.assetsSearch.trim().toLowerCase();
 
-  if (state.assetsFilter === 'dep-accounts') {
+  if (state.assetsFilter === 'accounts') {
+    const fixed = state.snapshot.assets || [];
     const accum = state.snapshot.accumulatedAccounts || [];
-    const exp = state.snapshot.depreciationExpenses || [];
+    const exp = state.snapshot.expenseAccounts || [];
     const filterFn = (a) =>
-      !q ||
-      a.code.toLowerCase().includes(q) ||
-      a.name_ar.toLowerCase().includes(q) ||
-      a.name_en.toLowerCase().includes(q);
-
-    const accumRows = accum.filter(filterFn);
-    const expRows = exp.filter(filterFn);
+      !q || a.code.toLowerCase().includes(q) || a.name_ar.toLowerCase().includes(q) || a.name_en.toLowerCase().includes(q);
 
     const renderGroup = (title, badgeCls, badgeText, rows) => `
       <div class="sub-section-title">${title} (${rows.length})</div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead>
-            <tr>
-              <th>الرمز</th>
-              <th>اسم الحساب في قيود</th>
-              <th>التصنيف</th>
-              <th>الرصيد الحي</th>
-            </tr>
-          </thead>
+          <thead><tr><th>الرمز</th><th>اسم الحساب في قيود</th><th>النوع</th><th>الرصيد الحي</th></tr></thead>
           <tbody>
             ${
               rows.length
@@ -349,10 +381,7 @@ function renderAssetsList() {
                       (a) => `
                 <tr>
                   <td class="num"><strong>${escapeHtml(a.code)}</strong></td>
-                  <td>
-                    <div><strong>${escapeHtml(a.name_ar)}</strong></div>
-                    ${a.name_en ? `<div class="asset-name-en">${escapeHtml(a.name_en)}</div>` : ''}
-                  </td>
+                  <td><strong>${escapeHtml(a.name_ar)}</strong>${a.name_en ? `<div class="asset-name-en">${escapeHtml(a.name_en)}</div>` : ''}</td>
                   <td><span class="badge ${badgeCls}">${badgeText}</span></td>
                   <td class="num"><strong>${fmtMoneyWithCur(a.balance)}</strong></td>
                 </tr>`
@@ -366,100 +395,113 @@ function renderAssetsList() {
     `;
 
     container.innerHTML =
-      renderGroup('حسابات مجمع الإهلاك (الطرف الدائن)', 'badge-warning', 'مجمع إهلاك', accumRows) +
-      renderGroup('حسابات مصروف الإهلاك (الطرف المدين)', 'badge-info', 'مصروف إهلاك', expRows);
+      renderGroup('حسابات الأصول الثابتة (شجرة قيود)', 'badge-info', 'أصل ثابت', fixed.filter(filterFn)) +
+      renderGroup('حسابات مجمع الإهلاك (دائن)', 'badge-warning', 'مجمع إهلاك', accum.filter(filterFn)) +
+      renderGroup('حسابات مصروف الإهلاك (مدين)', 'badge-success', 'مصروف إهلاك', exp.filter(filterFn));
     return;
   }
 
-  let list = state.snapshot.assets || [];
-  if (state.assetsFilter === 'active') {
-    list = list.filter((a) => a.cost > 0);
+  let items = state.snapshot.depreciableItems || [];
+  if (state.assetsFilter === 'due-next') {
+    const nextMk = state.snapshot.summary?.nextDueMonthKey;
+    items = items.filter((it) => it.nextDueMonthKey === nextMk && !it.isFullyDepreciated);
   }
   if (q) {
-    list = list.filter(
-      (a) =>
-        a.code.toLowerCase().includes(q) ||
-        a.name_ar.toLowerCase().includes(q) ||
-        a.name_en.toLowerCase().includes(q)
+    items = items.filter(
+      (it) =>
+        it.name_ar.toLowerCase().includes(q) ||
+        it.name_en.toLowerCase().includes(q) ||
+        (it.sku || '').toLowerCase().includes(q) ||
+        (it.assetAccountCode || '').toLowerCase().includes(q) ||
+        (it.nextDueMonthLabel || '').toLowerCase().includes(q)
     );
   }
 
-  if (!list.length) {
-    container.innerHTML = `<div class="empty-state">لا توجد حسابات أصول مطابقة للفلتر الحالي.</div>`;
+  if (!items.length) {
+    container.innerHTML = `<div class="empty-state">لا توجد أصول قابلة للإهلاك مطابقة للبحث أو الفلتر الحالي.</div>`;
     return;
   }
 
+  const canSingle = hasPerm('runSingle');
   const canEdit = hasPerm('editRates');
 
-  container.innerHTML = list
-    .map((a) => {
-      const rate = a.profile.annualRate || 0;
-      const expText = a.expenseAccount
-        ? `${a.expenseAccount.code} — ${a.expenseAccount.name_ar}`
-        : 'غير مربوط ⚠️';
-      const accumText = a.accumulatedAccount
-        ? `${a.accumulatedAccount.code} — ${a.accumulatedAccount.name_ar}`
-        : 'غير مربوط ⚠️';
+  container.innerHTML = items
+    .map((it, idx) => {
+      const overdueCount = (it.overdueMonths || []).length;
+      const statusBadge = it.isFullyDepreciated
+        ? `<span class="badge badge-danger">مُهلَك بالكامل</span>`
+        : `<span class="badge badge-info num">${it.profile.annualRate}% سنوياً</span>`;
 
-      const statusBadge =
-        a.cost <= 0
-          ? `<span class="badge badge-neutral">رصيد صفري</span>`
-          : a.isFullyDepreciated
-          ? `<span class="badge badge-danger">مُهلَك بالكامل</span>`
-          : a.profile.enabled
-          ? `<span class="badge badge-success">مُفعّل للإهلاك (${rate}% سنوياً)</span>`
-          : `<span class="badge badge-warning">موقوف مؤقتاً</span>`;
-
-      const sharedNote = a.isSharedAccumulated
-        ? `<div style="font-size:11.5px;color:#9a6700;margin-top:4px">ℹ️ يشترك في حساب مجمع الإهلاك مع أصول أخرى — المجمع الظاهر موزع نسبياً حسب التكلفة.</div>`
-        : '';
+      const dueStrip = it.isFullyDepreciated
+        ? `<div class="asset-due-strip done-strip"><strong>✓ هذا الأصل مُهلَك بالكامل</strong></div>`
+        : `
+          <div class="asset-due-strip">
+            <div>
+              <div>
+                <strong>الشهر المفترض ترحيله:</strong>
+                <span class="badge badge-warning" style="margin-inline-start:4px">${escapeHtml(it.nextDueMonthLabel)}</span>
+                ${overdueCount > 1 ? `<span style="font-size:11.5px;color:#b42318;font-weight:700"> (+${overdueCount - 1} أشهر تالية مستحقة)</span>` : ''}
+              </div>
+              <div style="font-size:12px;color:#667b90;margin-top:2px">
+                آخر شهر مُهلَك: <strong>${escapeHtml(it.lastDepreciatedMonthLabel)}</strong> (${it.depreciatedMonthsCount} شهر) •
+                تاريخ الشراء: <span class="num">${escapeHtml(it.purchaseDate)}</span>
+              </div>
+            </div>
+            <div style="text-align:left">
+              <div style="font-size:11.5px;color:#9a6700">الإهلاك الشهري المفترض (${it.nextDueDays} يوم)</div>
+              <strong class="num" style="font-size:16.5px;color:#0f2942">${fmtMoneyWithCur(it.nextDueAmount)}</strong>
+            </div>
+          </div>
+        `;
 
       return `
-        <div class="asset-card ${a.cost > 0 ? 'has-balance' : ''}">
+        <div class="asset-card has-balance">
           <div class="asset-card-top">
             <div class="asset-title-group">
-              <span class="asset-code num">${escapeHtml(a.code)}</span>
-              <h3 class="asset-name">${escapeHtml(a.name_ar)}</h3>
-              ${a.name_en ? `<div class="asset-name-en">${escapeHtml(a.name_en)}</div>` : ''}
+              <span class="asset-code num">#${idx + 1} • ${escapeHtml(it.assetAccountCode || it.billRef)}</span>
+              ${it.sku ? `<span class="badge badge-neutral num" style="margin-inline-start:4px">${escapeHtml(it.sku)}</span>` : ''}
+              <h3 class="asset-name">${escapeHtml(it.name_ar)}</h3>
+              ${it.name_en && it.name_en !== it.name_ar ? `<div class="asset-name-en">${escapeHtml(it.name_en)}</div>` : ''}
             </div>
             <div>${statusBadge}</div>
           </div>
 
+          ${dueStrip}
+
           <div class="asset-metrics">
             <div class="metric-box">
-              <span>التكلفة (الرصيد)</span>
-              <strong class="num">${fmtMoney(a.cost)}</strong>
+              <span>التكلفة الصافية</span>
+              <strong class="num">${fmtMoney(it.cost)}</strong>
             </div>
             <div class="metric-box">
               <span>مجمع الإهلاك</span>
-              <strong class="num">${fmtMoney(a.allocatedAccumulated)}</strong>
+              <strong class="num">${fmtMoney(it.accumulatedDepreciation)}</strong>
             </div>
             <div class="metric-box nbv">
               <span>صافي القيمة الدفترية</span>
-              <strong class="num">${fmtMoney(a.netBookValue)}</strong>
+              <strong class="num">${fmtMoney(it.netBookValue)}</strong>
             </div>
           </div>
 
-          <div class="progress-track" title="نسبة الإهلاك: ${a.depreciatedPercent}%">
-            <div class="progress-fill" style="width:${Math.min(100, a.depreciatedPercent)}%"></div>
-          </div>
-
-          <div class="asset-links-line">
-            <div><strong>مدين (المصروف):</strong> ${escapeHtml(expText)}</div>
-            <div><strong>دائن (المجمع):</strong> ${escapeHtml(accumText)}</div>
-            ${sharedNote}
+          <div class="progress-track" title="نسبة الإهلاك: ${it.depreciatedPercent}%">
+            <div class="progress-fill" style="width:${Math.min(100, it.depreciatedPercent)}%"></div>
           </div>
 
           <div class="asset-meta-row">
-            <span>
-              القسط الشهري التلقائي: <strong class="num">${fmtMoneyWithCur(a.monthlyEstimate)}</strong>
-              • السنوي: <strong class="num">${fmtMoneyWithCur(a.annualEstimate)}</strong>
-            </span>
-            ${
-              canEdit
-                ? `<button type="button" class="btn-secondary btn-sm" data-edit-asset="${a.id}">⚙ تعديل النسبة والربط</button>`
-                : ''
-            }
+            <div class="btn-row">
+              ${
+                canSingle && !it.isFullyDepreciated && it.nextDueMonthKey && it.nextDueAmount > 0
+                  ? `<button type="button" class="btn-primary btn-sm" data-post-single="${escapeHtml(it.assetKey)}">
+                      🚗 ترحيل إهلاك هذه السيارة (${escapeHtml(it.nextDueMonthLabel)} — ${fmtMoney(it.nextDueAmount)})
+                     </button>`
+                  : ''
+              }
+              ${
+                canEdit
+                  ? `<button type="button" class="btn-secondary btn-sm" data-edit-item="${escapeHtml(it.assetKey)}">⚙ تعديل النسبة</button>`
+                  : ''
+              }
+            </div>
           </div>
         </div>
       `;
@@ -492,126 +534,160 @@ function populateAccountSelect(selectEl, primaryList, allAccounts, selectedId) {
 }
 
 function updateAssetModalLiveCalc() {
-  const accId = Number($('apm-account-id').value);
-  const asset = state.snapshot?.assets?.find((a) => a.id === accId);
-  if (!asset) return;
+  const key = $('apm-asset-key').value;
+  const item = state.snapshot?.depreciableItems?.find((it) => it.assetKey === key);
+  if (!item) return;
 
   const rate = Math.max(0, Math.min(100, Number($('apm-rate').value) || 0));
   const salvage = Math.max(0, Number($('apm-salvage').value) || 0);
-  const base = Math.max(0, asset.cost - salvage);
+  const base = Math.max(0, item.cost - salvage);
   const annual = (base * rate) / 100;
-  const monthly = annual / 12;
-  const years = rate > 0 ? (100 / rate).toFixed(1) : '—';
+  const monthly30 = (annual * 30) / 365;
+  const monthly31 = (annual * 31) / 365;
 
   $('apm-live-calc').innerHTML = `
-    القيمة القابلة للإهلاك: <span class="num">${fmtMoneyWithCur(base)}</span> •
-    العمر المقابل: <span class="num">${years}</span> سنة<br>
-    القسط السنوي التلقائي: <span class="num">${fmtMoneyWithCur(annual)}</span> •
-    القسط الشهري التلقائي: <span class="num">${fmtMoneyWithCur(monthly)}</span>
+    القسط السنوي: <span class="num">${fmtMoneyWithCur(annual)}</span><br>
+    قسط شهر 30 يوم: <span class="num">${fmtMoneyWithCur(monthly30)}</span> •
+    قسط شهر 31 يوم: <span class="num">${fmtMoneyWithCur(monthly31)}</span>
   `;
 }
 
-function openAssetProfileModal(accountId) {
-  const asset = state.snapshot?.assets?.find((a) => a.id === Number(accountId));
-  if (!asset) return;
+function openAssetProfileModal(assetKey) {
+  const item = state.snapshot?.depreciableItems?.find((it) => it.assetKey === assetKey);
+  if (!item) return;
 
-  $('apm-account-id').value = String(asset.id);
-  $('apm-title').textContent = `إعدادات الإهلاك — ${asset.name_ar}`;
+  $('apm-asset-key').value = item.assetKey;
+  $('apm-account-id').value = String(item.assetAccountId || '');
+  $('apm-title').textContent = `إعدادات الإهلاك — ${item.name_ar}`;
   $('apm-asset-banner').innerHTML = `
-    <strong>${escapeHtml(asset.code)} — ${escapeHtml(asset.name_ar)}</strong><br>
-    التكلفة الحالية في قيود: <strong class="num">${fmtMoneyWithCur(asset.cost)}</strong> •
-    صافي القيمة الدفترية: <strong class="num">${fmtMoneyWithCur(asset.netBookValue)}</strong>
+    <strong>${escapeHtml(item.name_ar)}</strong> ${item.sku ? `(<span class="num">${escapeHtml(item.sku)}</span>)` : ''}<br>
+    التكلفة الصافية: <strong class="num">${fmtMoneyWithCur(item.cost)}</strong> •
+    الشهر المستحق التالي: <strong>${escapeHtml(item.nextDueMonthLabel)}</strong>
   `;
-  $('apm-rate').value = asset.profile.annualRate ?? 25;
-  $('apm-salvage').value = asset.profile.salvageValue ?? 0;
-  $('apm-enabled').checked = asset.profile.enabled !== false;
-  $('apm-notes').value = asset.profile.notes || '';
+  $('apm-rate').value = item.profile.annualRate ?? 25;
+  $('apm-salvage').value = item.profile.salvageValue ?? 0;
+  $('apm-purchase-date').value = item.purchaseDate || '';
+  $('apm-enabled').checked = item.profile.enabled !== false;
+  $('apm-notes').value = item.profile.notes || '';
 
   populateAccountSelect(
     $('apm-expense-acc'),
     state.snapshot.expenseAccounts || [],
     state.snapshot.allAccounts || [],
-    asset.profile.expenseAccountId
+    item.profile.expenseAccountId
   );
   populateAccountSelect(
     $('apm-accum-acc'),
     state.snapshot.accumulatedAccounts || [],
     state.snapshot.allAccounts || [],
-    asset.profile.accumulatedAccountId
+    item.profile.accumulatedAccountId
   );
 
   updateAssetModalLiveCalc();
   $('asset-profile-modal').hidden = false;
 }
 
-// ---------- RUN DEPRECIATION TAB ----------
-function initDepreciationControls() {
-  const now = new Date();
-  $('dep-year').value = String(now.getFullYear());
-  $('dep-month').value = String(now.getMonth() + 1);
-  $('dep-quarter').value = String(Math.ceil((now.getMonth() + 1) / 3));
-  $('dep-half').value = now.getMonth() < 6 ? '1' : '2';
-  syncPeriodFieldsVisibility();
-  updateDefaultEntryDate();
-}
+// ---------- RUN DEPRECIATION TAB (BATCH OR SINGLE CAR) ----------
+function setRunMode(mode, triggerPreview = true) {
+  if (mode === 'batch' && !hasPerm('runBatch')) return;
+  if (mode === 'single' && !hasPerm('runSingle')) return;
+  state.runMode = mode;
+  $('btn-mode-batch').classList.toggle('active', mode === 'batch');
+  $('btn-mode-single').classList.toggle('active', mode === 'single');
+  $('field-single-asset').hidden = mode !== 'single';
+  $('batch-selector-wrap').hidden = mode !== 'batch';
 
-function lastDayIso(year, month1Based) {
-  const d = new Date(Date.UTC(year, month1Based, 0));
-  return d.toISOString().slice(0, 10);
-}
-
-function updateDefaultEntryDate() {
-  const type = $('dep-period-type').value;
-  const year = Number($('dep-year').value) || new Date().getFullYear();
-  if (type === 'monthly') {
-    const m = Number($('dep-month').value) || 1;
-    $('dep-entry-date').value = lastDayIso(year, m);
-  } else if (type === 'quarterly') {
-    const q = Number($('dep-quarter').value) || 1;
-    $('dep-entry-date').value = lastDayIso(year, q * 3);
-  } else if (type === 'semiannual') {
-    const h = Number($('dep-half').value) || 1;
-    $('dep-entry-date').value = lastDayIso(year, h === 1 ? 6 : 12);
-  } else if (type === 'annual') {
-    $('dep-entry-date').value = `${year}-12-31`;
-  } else if (!$('dep-entry-date').value) {
-    $('dep-entry-date').value = new Date().toISOString().slice(0, 10);
+  if (mode === 'single' && state.snapshot?.depreciableItems?.length) {
+    if (!state.singleAssetKey) {
+      state.singleAssetKey = state.snapshot.depreciableItems[0].assetKey;
+    }
+    const it = state.snapshot.depreciableItems.find((x) => x.assetKey === state.singleAssetKey);
+    if (it && it.nextDueMonthKey) {
+      state.targetMonth = it.nextDueMonthKey;
+      $('dep-target-month').value = state.targetMonth;
+      $('dep-entry-date').value = it.nextDueEntryDate || '';
+    }
   }
+  if (triggerPreview) scheduleDepreciationPreview(true);
 }
 
-function syncPeriodFieldsVisibility() {
-  const type = $('dep-period-type').value;
-  $('field-dep-year').hidden = type === 'days';
-  $('field-dep-month').hidden = type !== 'monthly';
-  $('field-dep-quarter').hidden = type !== 'quarterly';
-  $('field-dep-half').hidden = type !== 'semiannual';
-  $('field-dep-days').hidden = type !== 'days';
+function syncDepreciationControlsFromSnapshot() {
+  if (!state.snapshot) return;
+  const months = state.snapshot.availableMonths || [];
+  const monthSel = $('dep-target-month');
+  monthSel.innerHTML = months
+    .map(
+      (m) =>
+        `<option value="${escapeHtml(m.monthKey)}">${escapeHtml(m.label)} — ${m.dueCount} أصل مستحق (${fmtMoneyWithCur(m.dueTotal)})</option>`
+    )
+    .join('');
+
+  if (!state.targetMonth || !months.some((m) => m.monthKey === state.targetMonth)) {
+    state.targetMonth = state.snapshot.summary?.nextDueMonthKey || months[0]?.monthKey || '';
+  }
+  monthSel.value = state.targetMonth;
+
+  const chosenMonth = months.find((m) => m.monthKey === state.targetMonth);
+  if (chosenMonth?.entryDate) {
+    $('dep-entry-date').value = chosenMonth.entryDate;
+  }
+
+  $('dep-calc-method').value = state.calcMethod;
+  $('global-calc-method').value = state.calcMethod;
+
+  // Populate single-car dropdown
+  const singleSel = $('dep-single-asset');
+  const items = state.snapshot.depreciableItems || [];
+  singleSel.innerHTML = items
+    .map(
+      (it) =>
+        `<option value="${escapeHtml(it.assetKey)}">${escapeHtml(it.name_ar)} — التالي: ${escapeHtml(it.nextDueMonthLabel)} (${fmtMoneyWithCur(it.nextDueAmount)})</option>`
+    )
+    .join('');
+  if (!state.singleAssetKey && items.length) {
+    state.singleAssetKey = items[0].assetKey;
+  }
+  singleSel.value = state.singleAssetKey;
+
+  renderBatchAssetCheckboxes();
 }
 
-function renderDepreciationAssetSelector() {
+function renderBatchAssetCheckboxes() {
   const box = $('dep-asset-selector');
-  const activeAssets = (state.snapshot?.assets || []).filter((a) => a.cost > 0);
-  if (!activeAssets.length) {
-    box.innerHTML = `<div class="empty-state">لا توجد أصول ثابتة ذات رصيد أكبر من صفر في قيود حالياً.</div>`;
+  const items = state.snapshot?.depreciableItems || [];
+  const mk = state.targetMonth;
+
+  if (!items.length) {
+    box.innerHTML = `<div class="empty-state">لا توجد أصول قابلة للإهلاك.</div>`;
     return;
   }
 
-  box.innerHTML = activeAssets
-    .map((a) => {
-      const checked = state.selectedDepIds.has(a.id) ? 'checked' : '';
+  box.innerHTML = items
+    .map((it) => {
+      const alreadyDone = it.depreciatedMonths.includes(mk);
+      const notPurchasedYet = (it.purchaseDate || '2000-01').slice(0, 7) > mk;
+      const disabled = alreadyDone || notPurchasedYet || it.isFullyDepreciated;
+      const checked = !disabled && state.selectedAssetKeys.has(it.assetKey) ? 'checked' : '';
+      const statusHtml = alreadyDone
+        ? `<span class="badge badge-success">تم الترحيل ✓</span>`
+        : notPurchasedYet
+        ? `<span class="badge badge-neutral">شراء ${escapeHtml(it.purchaseDate)}</span>`
+        : `<span class="badge badge-warning num">${fmtMoneyWithCur(it.nextDueMonthKey === mk ? it.nextDueAmount : it.monthlyEstimate)}</span>`;
+
       return `
-        <label class="asset-check-item">
+        <label class="asset-check-item ${alreadyDone ? 'already-done' : ''}">
           <div style="display:flex;align-items:center;gap:10px">
-            <input type="checkbox" class="dep-asset-cb" value="${a.id}" ${checked}>
+            <input type="checkbox" class="dep-asset-cb" value="${escapeHtml(it.assetKey)}" ${checked} ${disabled ? 'disabled' : ''}>
             <div>
-              <div><strong>${escapeHtml(a.code)} — ${escapeHtml(a.name_ar)}</strong></div>
+              <div><strong>${escapeHtml(it.name_ar)}</strong></div>
               <div style="font-size:12px;color:#667b90">
-                التكلفة: <span class="num">${fmtMoneyWithCur(a.cost)}</span> •
-                النسبة السنوية: <strong class="num">${a.profile.annualRate}%</strong>
+                التكلفة: <span class="num">${fmtMoney(it.cost)}</span> •
+                النسبة: <strong class="num">${it.profile.annualRate}%</strong> •
+                المستحق التالي: <strong>${escapeHtml(it.nextDueMonthLabel)}</strong>
               </div>
             </div>
           </div>
-          <span class="badge ${a.profile.annualRate > 0 ? 'badge-info' : 'badge-warning'} num">${a.profile.annualRate}%</span>
+          ${statusHtml}
         </label>
       `;
     })
@@ -620,16 +696,13 @@ function renderDepreciationAssetSelector() {
 
 function getDepreciationFormPayload() {
   return {
-    periodType: $('dep-period-type').value,
-    year: Number($('dep-year').value),
-    month: Number($('dep-month').value),
-    quarter: Number($('dep-quarter').value),
-    half: Number($('dep-half').value),
-    customDays: Number($('dep-days').value),
+    mode: state.runMode,
+    assetKey: state.runMode === 'single' ? state.singleAssetKey : undefined,
+    selectedAssetKeys: state.runMode === 'batch' ? Array.from(state.selectedAssetKeys) : undefined,
+    targetMonth: $('dep-target-month').value || state.targetMonth,
     entryDate: $('dep-entry-date').value,
+    calcMethod: state.calcMethod,
     description: $('dep-description').value.trim(),
-    selectedAccountIds: Array.from(state.selectedDepIds),
-    allowDuplicate: $('dep-allow-duplicate').checked,
     createdBy: state.session?.name || '',
     createdByPhone: state.session?.phone || '',
   };
@@ -637,11 +710,8 @@ function getDepreciationFormPayload() {
 
 function scheduleDepreciationPreview(immediate = false) {
   clearTimeout(state.previewTimer);
-  if (immediate) {
-    fetchDepreciationPreview();
-  } else {
-    state.previewTimer = setTimeout(fetchDepreciationPreview, 220);
-  }
+  if (immediate) fetchDepreciationPreview();
+  else state.previewTimer = setTimeout(fetchDepreciationPreview, 200);
 }
 
 async function fetchDepreciationPreview() {
@@ -666,29 +736,15 @@ async function fetchDepreciationPreview() {
 function renderDepreciationPreview(plan) {
   const tbody = $('dep-breakdown-tbody');
   const jeTbody = $('dep-je-tbody');
-  const dupBox = $('dep-duplicate-warning');
   const skipBox = $('dep-skipped-box');
+  const execBtn = $('btn-execute-depreciation');
 
-  if (plan.alreadyRunForPeriod) {
-    const last = plan.priorRunsForPeriod[0];
-    $('dep-duplicate-text').innerHTML = `
-      ⚠️ <strong>تنبيه منع التكرار:</strong> تم تشغيل وترحيل الإهلاك مسبقاً لفترة <strong>${escapeHtml(plan.period.periodLabel)}</strong>
-      بتاريخ <span class="num">${escapeHtml(last?.entryDate || '—')}</span>
-      بمبلغ <strong class="num">${fmtMoneyWithCur(last?.totalAmount || 0)}</strong>
-      ${last?.qoyodJournalEntryId ? `(رقم القيد في قيود: #${last.qoyodJournalEntryId})` : ''}.
-    `;
-    dupBox.hidden = false;
-  } else {
-    dupBox.hidden = true;
-    $('dep-allow-duplicate').checked = false;
-  }
-
-  if (!plan.lines.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted-cell">لا توجد أصول قابلة للإهلاك بالخيارات الحالية.</td></tr>`;
+  if (!plan || !plan.lines || !plan.lines.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="muted-cell">لا توجد أصول مستحقة للترحيل في هذا الشهر بالخيارات المحددة.</td></tr>`;
     jeTbody.innerHTML = `<tr><td colspan="4" class="muted-cell">لا يوجد قيد للترحيل.</td></tr>`;
     $('dep-je-total-debit').textContent = fmtMoney(0);
     $('dep-je-total-credit').textContent = fmtMoney(0);
-    $('btn-execute-depreciation').disabled = true;
+    execBtn.disabled = true;
   } else {
     tbody.innerHTML =
       plan.lines
@@ -697,25 +753,22 @@ function renderDepreciationPreview(plan) {
         <tr>
           <td>
             <strong>${escapeHtml(l.assetName)}</strong>
-            <div style="font-size:11.5px;color:#667b90" class="num">${escapeHtml(l.assetCode)}</div>
+            ${l.sku ? `<div style="font-size:11px;color:#667b90" class="num">${escapeHtml(l.sku)}</div>` : ''}
           </td>
           <td class="num">${fmtMoney(l.assetCost)}</td>
           <td class="num"><strong>${l.annualRate}%</strong></td>
-          <td class="num" style="color:#0f2942;font-weight:800">
-            ${fmtMoney(l.calculatedAmount)}
-            ${l.capped ? '<div style="font-size:10.5px;color:#9a6700">مقيد بالمتبقي</div>' : ''}
-          </td>
+          <td class="num">${l.activeDays}</td>
+          <td class="num" style="color:#0f2942;font-weight:800">${fmtMoney(l.calculatedAmount)}</td>
           <td class="num" style="color:#146c43;font-weight:700">${fmtMoney(l.newNbv)}</td>
-        </tr>
-      `
+        </tr>`
         )
         .join('') +
       `<tr class="total-row">
-        <td colspan="3">إجمالي قسط الإهلاك للفترة (${escapeHtml(plan.period.periodLabel)})</td>
+        <td colspan="4">إجمالي الإهلاك المستحق (${escapeHtml(plan.period.periodLabel)} — ${plan.lines.length} أصل)</td>
         <td class="num" colspan="2">${fmtMoneyWithCur(plan.totalAmount)}</td>
       </tr>`;
 
-    const jeRows = [
+    jeTbody.innerHTML = [
       ...plan.debitAmounts.map(
         (d) => `
         <tr>
@@ -734,19 +787,28 @@ function renderDepreciationPreview(plan) {
           <td class="num"><strong>${fmtMoney(c.amount)}</strong></td>
         </tr>`
       ),
-    ];
-    jeTbody.innerHTML = jeRows.join('');
+    ].join('');
+
     $('dep-je-total-debit').textContent = fmtMoneyWithCur(plan.totalAmount);
     $('dep-je-total-credit').textContent = fmtMoneyWithCur(plan.totalAmount);
 
-    const blockedByDup = plan.alreadyRunForPeriod && !$('dep-allow-duplicate').checked;
-    $('btn-execute-depreciation').disabled = blockedByDup || plan.totalAmount <= 0;
+    const allowed = plan.runMode === 'single' ? hasPerm('runSingle') : hasPerm('runBatch');
+    execBtn.disabled = !allowed || plan.totalAmount <= 0;
+    execBtn.textContent =
+      plan.runMode === 'single'
+        ? `🚗 ترحيل إهلاك السيارة إلى قيود (${fmtMoneyWithCur(plan.totalAmount)})`
+        : `📦 ترحيل إهلاك ${plan.period.periodLabel} دفعة واحدة (${plan.lines.length} أصل — ${fmtMoneyWithCur(plan.totalAmount)})`;
   }
 
-  if (plan.skipped && plan.skipped.length) {
+  if (plan?.skipped && plan.skipped.length) {
     skipBox.innerHTML =
-      `<strong>أصول تم استبعادها تلقائياً:</strong><ul style="margin:6px 0 0;padding-inline-start:18px">` +
-      plan.skipped.map((s) => `<li><strong>${escapeHtml(s.name)}</strong>: ${escapeHtml(s.reason)}</li>`).join('') +
+      `<strong>ملاحظة (${plan.skipped.length} أصل مستبعد أو مُرحّل مسبقاً):</strong>` +
+      `<ul style="margin:6px 0 0;padding-inline-start:18px">` +
+      plan.skipped
+        .slice(0, 6)
+        .map((s) => `<li><strong>${escapeHtml(s.name)}</strong>: ${escapeHtml(s.reason)}</li>`)
+        .join('') +
+      (plan.skipped.length > 6 ? `<li>... و ${plan.skipped.length - 6} أصول أخرى</li>` : '') +
       `</ul>`;
     skipBox.hidden = false;
   } else {
@@ -754,55 +816,102 @@ function renderDepreciationPreview(plan) {
   }
 }
 
-function openConfirmRunModal() {
-  const plan = state.currentPlan;
-  if (!plan || !plan.lines.length || plan.totalAmount <= 0) return;
+// ---------- UNIFIED CONFIRMATION MODAL (BATCH OR SINGLE CAR) ----------
+async function openConfirmModalForPayload(payload) {
+  showToast('جاري تجهيز معاينة القيد المحاسبي...', 1800);
+  try {
+    const res = await apiFetch('/api/depreciation/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    const plan = res.plan;
+    if (!plan || !plan.lines || !plan.lines.length || plan.totalAmount <= 0) {
+      showToast('لا توجد أصول مستحقة للترحيل في هذه الفترة.');
+      return;
+    }
 
-  $('confirm-run-body').innerHTML = `
-    <div class="alert-box alert-warning" style="margin-bottom:0">
-      سيتم الآن إنشاء وترحيل <strong>قيد يومية رسمي</strong> في حساب <strong>${escapeHtml(companyName())}</strong> على قيود.
-    </div>
-    <div><strong>الفترة:</strong> ${escapeHtml(plan.period.periodLabel)}</div>
-    <div><strong>تاريخ القيد:</strong> <span class="num">${escapeHtml(plan.period.entryDate)}</span></div>
-    <div><strong>إجمالي قسط الإهلاك:</strong> <strong class="num" style="font-size:17px;color:#0f2942">${fmtMoneyWithCur(plan.totalAmount)}</strong></div>
-    <div><strong>البيان:</strong> ${escapeHtml(plan.description)}</div>
-    <div><strong>عدد الأصول المشمولة:</strong> ${plan.lines.length}</div>
-  `;
-  $('confirm-run-modal').hidden = false;
+    state.pendingConfirmRequest = payload;
+    state.pendingConfirmPlan = plan;
+
+    const isSingle = plan.runMode === 'single';
+    $('confirm-run-title').textContent = isSingle
+      ? `تأكيد ترحيل إهلاك سيارة واحدة إلى قيود`
+      : `تأكيد ترحيل إهلاك ${plan.period.periodLabel} دفعة واحدة`;
+
+    const jeRows = [
+      ...plan.debitAmounts.map(
+        (d) => `<tr><td>${escapeHtml(d.code)} — ${escapeHtml(d.name)}</td><td class="num"><strong>${fmtMoney(d.amount)}</strong></td><td class="num">—</td></tr>`
+      ),
+      ...plan.creditAmounts.map(
+        (c) => `<tr><td>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</td><td class="num">—</td><td class="num"><strong>${fmtMoney(c.amount)}</strong></td></tr>`
+      ),
+    ].join('');
+
+    $('confirm-run-body').innerHTML = `
+      <div class="alert-box alert-warning" style="margin-bottom:0">
+        سيتم ترحيل قيد يومية رسمي متوازن إلى حساب <strong>${escapeHtml(companyName())}</strong> في قيود.
+      </div>
+      <div><strong>نوع الترحيل:</strong> ${isSingle ? `🚗 سيارة واحدة (${escapeHtml(plan.lines[0].assetName)})` : `📦 دفعة واحدة (${plan.lines.length} أصل)`}</div>
+      <div><strong>الشهر المرحّل:</strong> ${escapeHtml(plan.period.periodLabel)} • <strong>تاريخ القيد:</strong> <span class="num">${escapeHtml(plan.period.entryDate)}</span></div>
+      <div><strong>قيمة الإهلاك:</strong> <strong class="num" style="font-size:18px;color:#0f2942">${fmtMoneyWithCur(plan.totalAmount)}</strong></div>
+      <div class="table-wrap" style="margin-top:6px">
+        <table class="data-table">
+          <thead><tr><th>الحساب</th><th>مدين</th><th>دائن</th></tr></thead>
+          <tbody>${jeRows}</tbody>
+        </table>
+      </div>
+    `;
+    $('confirm-run-modal').hidden = false;
+  } catch (err) {
+    showToast(err.message || 'تعذر تجهيز القيد.');
+  }
 }
 
-async function executeDepreciationRun() {
+async function executePendingDepreciationRun() {
+  if (!state.pendingConfirmRequest) return;
   const btn = $('btn-confirm-post-qoyod');
   btn.disabled = true;
   btn.textContent = 'جاري ترحيل القيد إلى قيود...';
 
   try {
-    const payload = getDepreciationFormPayload();
     const res = await apiFetch('/api/depreciation/run', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(state.pendingConfirmRequest),
     });
 
     $('confirm-run-modal').hidden = true;
     state.snapshot = res.snapshot;
+    state.pendingConfirmRequest = null;
+    state.pendingConfirmPlan = null;
+
+    // Refresh targetMonth if current month is now fully cleared!
+    const stillHas = (state.snapshot.availableMonths || []).find(
+      (m) => m.monthKey === state.targetMonth && m.dueCount > 0
+    );
+    if (!stillHas) {
+      state.targetMonth = state.snapshot.summary?.nextDueMonthKey || state.targetMonth;
+    }
+    selectAllDueForMonth(state.targetMonth);
+
+    renderSpotlight();
     renderKpis();
     renderAssetsList();
-    renderDepreciationAssetSelector();
+    syncDepreciationControlsFromSnapshot();
     renderRunsHistory();
-    scheduleDepreciationPreview(true);
+    if (state.currentTab === 'depreciation') {
+      scheduleDepreciationPreview(true);
+    }
 
     const jeId = res.run?.qoyodJournalEntryId;
     showToast(
       jeId
         ? `تم ترحيل قيد الإهلاك إلى قيود بنجاح! رقم القيد: #${jeId} ✓`
-        : 'تم تشغيل الإهلاك بنجاح ✓',
+        : 'تم ترحيل قيد الإهلاك بنجاح ✓',
       5000
     );
   } catch (err) {
     $('confirm-run-modal').hidden = true;
-    $('dep-preview-error').textContent = err.message || 'فشل ترحيل قيد الإهلاك إلى قيود.';
-    $('dep-preview-error').hidden = false;
-    showToast(err.message || 'فشل ترحيل القيد');
+    showToast(err.message || 'فشل ترحيل القيد إلى قيود.', 5000);
   } finally {
     btn.disabled = false;
     btn.textContent = '✓ تأكيد والترحيل الفوري لقيود';
@@ -820,7 +929,7 @@ function renderRunsHistory() {
     const qEntries = state.snapshot.qoyodDepreciationEntries || [];
     $('dep-runs-count').textContent = String(qEntries.length);
     if (!qEntries.length) {
-      listEl.innerHTML = `<div class="empty-state">لا توجد قيود يومية يدوية للإهلاك مسجلة في قيود حتى الآن.</div>`;
+      listEl.innerHTML = `<div class="empty-state">لا توجد قيود يومية إهلاك مسجلة في قيود حتى الآن.</div>`;
       return;
     }
     const byId = new Map((state.snapshot.allAccounts || []).map((a) => [a.id, a]));
@@ -832,18 +941,11 @@ function renderRunsHistory() {
           <strong>قيد قيود #${je.id}</strong>
           <strong class="num" style="color:#0f2942">${fmtMoneyWithCur(je.totalDebit)}</strong>
         </div>
-        <div class="run-card-meta">
-          <span>التاريخ: <strong class="num">${escapeHtml(je.date)}</strong></span>
-        </div>
+        <div class="run-card-meta"><span>التاريخ: <strong class="num">${escapeHtml(je.date)}</strong></span></div>
         <div style="font-size:13px;margin-bottom:6px">${escapeHtml(je.description || '—')}</div>
         <div style="font-size:12px;color:#667b90">
-          مدين: ${je.debitAmounts
-            .map((d) => `${byId.get(d.accountId)?.name_ar || '#' + d.accountId} (${fmtMoney(d.amount)})`)
-            .join('، ')}
-          <br>
-          دائن: ${je.creditAmounts
-            .map((c) => `${byId.get(c.accountId)?.name_ar || '#' + c.accountId} (${fmtMoney(c.amount)})`)
-            .join('، ')}
+          مدين: ${je.debitAmounts.map((d) => `${byId.get(d.accountId)?.name_ar || '#' + d.accountId} (${fmtMoney(d.amount)})`).join('، ')}<br>
+          دائن: ${je.creditAmounts.map((c) => `${byId.get(c.accountId)?.name_ar || '#' + c.accountId} (${fmtMoney(c.amount)})`).join('، ')}
         </div>
       </div>`
       )
@@ -854,7 +956,7 @@ function renderRunsHistory() {
   const runs = state.snapshot.recentRuns || [];
   $('dep-runs-count').textContent = String(runs.length);
   if (!runs.length) {
-    listEl.innerHTML = `<div class="empty-state">لم يتم تشغيل الإهلاك من التطبيق بعد. اختر الفترة بالأعلى واضغط "تشغيل وترحيل قيد الإهلاك".</div>`;
+    listEl.innerHTML = `<div class="empty-state">لم يتم ترحيل قيود من التطبيق بعد. يمكنك الترحيل دفعة واحدة أو سيارة سيارة.</div>`;
     return;
   }
 
@@ -865,19 +967,22 @@ function renderRunsHistory() {
       <div class="run-card-top">
         <div>
           <strong>${escapeHtml(r.periodLabel || r.periodKey)}</strong>
-          <span class="badge ${r.mode === 'live' ? 'badge-success' : 'badge-warning'}" style="margin-inline-start:6px">
-            ${r.mode === 'live' ? `مرحل لقيود #${r.qoyodJournalEntryId || ''}` : 'تجريبي'}
+          <span class="badge ${r.runMode === 'single' ? 'badge-info' : 'badge-warning'}" style="margin-inline-start:6px">
+            ${r.runMode === 'single' ? 'سيارة واحدة' : `دفعة (${(r.lines || []).length} أصل)`}
+          </span>
+          <span class="badge ${r.mode === 'live' ? 'badge-success' : 'badge-neutral'}" style="margin-inline-start:4px">
+            ${r.mode === 'live' ? `قيود #${r.qoyodJournalEntryId || ''}` : 'تجريبي'}
           </span>
         </div>
         <strong class="num" style="color:#0f2942;font-size:15.5px">${fmtMoneyWithCur(r.totalAmount)}</strong>
       </div>
       <div class="run-card-meta">
-        <span>تاريخ القيد: <strong class="num">${escapeHtml(r.entryDate)}</strong></span>
+        <span>التاريخ: <strong class="num">${escapeHtml(r.entryDate)}</strong></span>
         <span>بواسطة: <strong>${escapeHtml(r.createdBy || '—')}</strong></span>
         <span>${fmtDateTime(r.createdAt)}</span>
       </div>
       <div class="btn-row">
-        <button type="button" class="btn-secondary btn-sm" data-open-run="${escapeHtml(r.id)}">عرض التفاصيل وسند PDF</button>
+        <button type="button" class="btn-secondary btn-sm" data-open-run="${escapeHtml(r.id)}">التفاصيل وسند PDF</button>
       </div>
     </div>`
     )
@@ -897,18 +1002,16 @@ function openRunDetailModal(runId) {
       <div><span class="summary-k">إجمالي القيد</span><strong class="num">${fmtMoneyWithCur(run.totalAmount)}</strong></div>
       <div><span class="summary-k">بواسطة</span><strong>${escapeHtml(run.createdBy || '—')}</strong></div>
     </div>
-    <div><strong>البيان:</strong> ${escapeHtml(run.description)}</div>
+    <div style="font-size:13px"><strong>البيان:</strong> ${escapeHtml(run.description)}</div>
     <div class="table-wrap">
       <table class="data-table">
-        <thead>
-          <tr><th>الأصل</th><th>التكلفة</th><th>النسبة</th><th>القسط المرحّل</th></tr>
-        </thead>
+        <thead><tr><th>الأصل / السيارة</th><th>التكلفة</th><th>النسبة</th><th>القسط المرحّل</th></tr></thead>
         <tbody>
           ${(run.lines || [])
             .map(
               (l) => `
             <tr>
-              <td>${escapeHtml(l.assetCode)} — ${escapeHtml(l.assetName)}</td>
+              <td>${escapeHtml(l.assetName)}</td>
               <td class="num">${fmtMoney(l.assetCost)}</td>
               <td class="num">${l.annualRate}%</td>
               <td class="num"><strong>${fmtMoneyWithCur(l.calculatedAmount)}</strong></td>
@@ -941,9 +1044,9 @@ function openPdfModal(title, filename, htmlBody) {
       </div>
     </div>
     ${htmlBody}
-    <div style="margin-top:20px;padding-top:10px;border-top:1px solid #dce3ec;display:flex;justify-content:space-between;font-size:11.5px;color:#667b90">
+    <div style="margin-top:18px;padding-top:10px;border-top:1px solid #dce3ec;display:flex;justify-content:space-between;font-size:11.5px;color:#667b90">
       <span>أُصدر بواسطة: ${escapeHtml(state.session?.name || '—')}</span>
-      <span>نظام الأصول الثابتة والإهلاك — ${escapeHtml(companyName())}</span>
+      <span>كشف الأصول القابلة للإهلاك — ${escapeHtml(companyName())}</span>
     </div>
   `;
   $('pdf-modal').hidden = false;
@@ -952,61 +1055,69 @@ function openPdfModal(title, filename, htmlBody) {
 function exportFixedAssetsPdf() {
   if (!state.snapshot) return;
   const s = state.snapshot.summary;
-  const activeAssets = (state.snapshot.assets || []).filter((a) => a.cost > 0);
-  const rows = activeAssets.length ? activeAssets : state.snapshot.assets || [];
+  const items = state.snapshot.depreciableItems || [];
 
   const body = `
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px">
-      <div style="border:1px solid #dce3ec;border-radius:8px;padding:10px;background:#f8fafc">
-        <div style="font-size:11.5px;color:#667b90">إجمالي تكلفة الأصول</div>
-        <strong class="num" style="font-size:16px">${fmtMoneyWithCur(s.totalCost)}</strong>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px">
+      <div style="border:1px solid #dce3ec;border-radius:8px;padding:8px;background:#f8fafc">
+        <div style="font-size:11px;color:#667b90">إجمالي التكلفة</div>
+        <strong class="num" style="font-size:14px">${fmtMoneyWithCur(s.totalCost)}</strong>
       </div>
-      <div style="border:1px solid #dce3ec;border-radius:8px;padding:10px;background:#f8fafc">
-        <div style="font-size:11.5px;color:#667b90">إجمالي مجمع الإهلاك</div>
-        <strong class="num" style="font-size:16px">${fmtMoneyWithCur(s.totalAccumulated)}</strong>
+      <div style="border:1px solid #dce3ec;border-radius:8px;padding:8px;background:#f8fafc">
+        <div style="font-size:11px;color:#667b90">مجمع الإهلاك</div>
+        <strong class="num" style="font-size:14px">${fmtMoneyWithCur(s.totalAccumulated)}</strong>
       </div>
-      <div style="border:1px solid #dce3ec;border-radius:8px;padding:10px;background:#e8f5ee">
-        <div style="font-size:11.5px;color:#146c43">صافي القيمة الدفترية</div>
-        <strong class="num" style="font-size:16px;color:#146c43">${fmtMoneyWithCur(s.totalNetBookValue)}</strong>
+      <div style="border:1px solid #a6d8be;border-radius:8px;padding:8px;background:#e8f5ee">
+        <div style="font-size:11px;color:#146c43">صافي القيمة الدفترية</div>
+        <strong class="num" style="font-size:14px;color:#146c43">${fmtMoneyWithCur(s.totalNetBookValue)}</strong>
+      </div>
+      <div style="border:1px solid #ecc97b;border-radius:8px;padding:8px;background:#fdf6e7">
+        <div style="font-size:11px;color:#9a6700">المفترض لـ ${escapeHtml(s.nextDueMonthLabel)}</div>
+        <strong class="num" style="font-size:14px;color:#0f2942">${fmtMoneyWithCur(s.nextDueTotalAmount)}</strong>
       </div>
     </div>
 
-    <table class="data-table">
+    <table class="data-table" style="font-size:11.5px">
       <thead>
         <tr>
-          <th>الرمز</th>
-          <th>حساب الأصل الثابت</th>
+          <th>#</th>
+          <th>الأصل / السيارة</th>
+          <th>تاريخ الشراء</th>
           <th>التكلفة</th>
-          <th>النسبة السنوية</th>
-          <th>مجمع الإهلاك</th>
+          <th>المجمع</th>
           <th>صافي القيمة</th>
+          <th>الشهر المفترض</th>
+          <th>قسط الشهر</th>
         </tr>
       </thead>
       <tbody>
-        ${rows
+        ${items
           .map(
-            (a) => `
+            (it, i) => `
           <tr>
-            <td class="num">${escapeHtml(a.code)}</td>
-            <td>${escapeHtml(a.name_ar)}</td>
-            <td class="num">${fmtMoney(a.cost)}</td>
-            <td class="num">${a.profile.annualRate}%</td>
-            <td class="num">${fmtMoney(a.allocatedAccumulated)}</td>
-            <td class="num"><strong>${fmtMoney(a.netBookValue)}</strong></td>
+            <td class="num">${i + 1}</td>
+            <td><strong>${escapeHtml(it.name_ar)}</strong></td>
+            <td class="num">${escapeHtml(it.purchaseDate)}</td>
+            <td class="num">${fmtMoney(it.cost)}</td>
+            <td class="num">${fmtMoney(it.accumulatedDepreciation)}</td>
+            <td class="num">${fmtMoney(it.netBookValue)}</td>
+            <td>${escapeHtml(it.nextDueMonthLabel)}</td>
+            <td class="num"><strong>${fmtMoney(it.nextDueAmount)}</strong></td>
           </tr>`
           )
           .join('')}
         <tr class="total-row">
-          <td colspan="2">الإجمالي</td>
+          <td colspan="3">الإجمالي (${items.length} أصل)</td>
           <td class="num">${fmtMoney(s.totalCost)}</td>
-          <td class="num">${s.averageDepreciationPercent}%</td>
           <td class="num">${fmtMoney(s.totalAccumulated)}</td>
-          <td class="num">${fmtMoneyWithCur(s.totalNetBookValue)}</td>
+          <td class="num">${fmtMoney(s.totalNetBookValue)}</td>
+          <td>${escapeHtml(s.nextDueMonthLabel)}</td>
+          <td class="num">${fmtMoneyWithCur(s.nextDueTotalAmount)}</td>
         </tr>
       </tbody>
     </table>
   `;
-  openPdfModal('كشف الأصول الثابتة والإهلاك', `كشف-الأصول-أفق-البناء-${new Date().toISOString().slice(0, 10)}.pdf`, body);
+  openPdfModal('كشف الأصول القابلة للإهلاك والإهلاك الشهري المفترض', `كشف-الأصول-أفق-البناء-${new Date().toISOString().slice(0, 10)}.pdf`, body);
 }
 
 function exportRunVoucherPdf(run) {
@@ -1018,18 +1129,14 @@ function exportRunVoucherPdf(run) {
       <div><strong>إجمالي قسط الإهلاك:</strong> <strong class="num">${fmtMoneyWithCur(run.totalAmount)}</strong></div>
     </div>
     <div style="margin-bottom:12px;font-size:13px"><strong>البيان:</strong> ${escapeHtml(run.description)}</div>
-
-    <h4 style="margin:10px 0 6px">تفاصيل احتساب الأصول:</h4>
     <table class="data-table" style="margin-bottom:14px">
-      <thead>
-        <tr><th>الأصل</th><th>التكلفة</th><th>النسبة السنوية</th><th>القسط المرحّل</th><th>صافي بعد الإهلاك</th></tr>
-      </thead>
+      <thead><tr><th>الأصل / السيارة</th><th>التكلفة</th><th>النسبة</th><th>القسط المرحّل</th><th>صافي بعد الإهلاك</th></tr></thead>
       <tbody>
         ${(run.lines || [])
           .map(
             (l) => `
           <tr>
-            <td>${escapeHtml(l.assetCode)} — ${escapeHtml(l.assetName)}</td>
+            <td>${escapeHtml(l.assetName)}</td>
             <td class="num">${fmtMoney(l.assetCost)}</td>
             <td class="num">${l.annualRate}%</td>
             <td class="num"><strong>${fmtMoney(l.calculatedAmount)}</strong></td>
@@ -1039,22 +1146,14 @@ function exportRunVoucherPdf(run) {
           .join('')}
       </tbody>
     </table>
-
-    <h4 style="margin:10px 0 6px">القيد المحاسبي المرحّل إلى قيود:</h4>
     <table class="data-table">
-      <thead>
-        <tr><th>الحساب</th><th>مدين</th><th>دائن</th></tr>
-      </thead>
+      <thead><tr><th>الحساب</th><th>مدين</th><th>دائن</th></tr></thead>
       <tbody>
         ${(run.debitAmounts || [])
-          .map(
-            (d) => `<tr><td>${escapeHtml(d.code)} — ${escapeHtml(d.name)}</td><td class="num"><strong>${fmtMoney(d.amount)}</strong></td><td class="num">—</td></tr>`
-          )
+          .map((d) => `<tr><td>${escapeHtml(d.code)} — ${escapeHtml(d.name)}</td><td class="num"><strong>${fmtMoney(d.amount)}</strong></td><td class="num">—</td></tr>`)
           .join('')}
         ${(run.creditAmounts || [])
-          .map(
-            (c) => `<tr><td>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</td><td class="num">—</td><td class="num"><strong>${fmtMoney(c.amount)}</strong></td></tr>`
-          )
+          .map((c) => `<tr><td>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</td><td class="num">—</td><td class="num"><strong>${fmtMoney(c.amount)}</strong></td></tr>`)
           .join('')}
         <tr class="total-row">
           <td>الإجمالي</td>
@@ -1069,7 +1168,14 @@ function exportRunVoucherPdf(run) {
 
 // ---------- ADMIN USERS ----------
 function renderAdminPermsCheckboxes(selectedPerms = null) {
-  const defaults = selectedPerms || { assets: true, runDepreciation: true, editRates: false, settings: false, admin: false };
+  const defaults = selectedPerms || {
+    assets: true,
+    runBatch: true,
+    runSingle: true,
+    editRates: false,
+    settings: false,
+    admin: false,
+  };
   $('admin-perms-grid').innerHTML = PERM_LABELS.map(
     (p) => `
     <label class="perm-item">
@@ -1083,9 +1189,7 @@ function renderAdminPermsCheckboxes(selectedPerms = null) {
 async function syncUsersFromServer() {
   try {
     const res = await apiFetch('/api/users');
-    if (Array.isArray(res.users)) {
-      saveManagedUsers(res.users);
-    }
+    if (Array.isArray(res.users)) saveManagedUsers(res.users);
   } catch {}
   renderAdminUsersList();
 }
@@ -1096,7 +1200,7 @@ async function pushUsersToServer(users, revokedPhone = null) {
       method: 'PUT',
       body: JSON.stringify({ users, revokedPhone }),
     });
-  } catch (err) {
+  } catch {
     showToast('تم الحفظ محلياً (تعذر المزامنة السحابية الآن)');
   }
 }
@@ -1106,7 +1210,7 @@ function renderAdminUsersList() {
   $('admin-users-count').textContent = String(list.length);
   const el = $('admin-users-list');
   if (!list.length) {
-    el.innerHTML = `<div class="empty-state">لا يوجد مستخدمون إضافيون بعد. استخدم النموذج بالأعلى لإضافة مستخدم وتوليد كود التفعيل.</div>`;
+    el.innerHTML = `<div class="empty-state">لا يوجد مستخدمون إضافيون بعد. أضف مستخدماً بالأعلى وحدد له صلاحية الترحيل دفعة واحدة أو سيارة سيارة.</div>`;
     return;
   }
 
@@ -1125,12 +1229,8 @@ function renderAdminUsersList() {
               ${u.active !== false ? 'مفعّل' : 'موقوف'}
             </span>
           </div>
-          <div style="margin-bottom:8px">
-            <span class="code-pill num">${escapeHtml(u.code)}</span>
-          </div>
-          <div style="font-size:12px;color:#667b90;margin-bottom:10px">
-            الصلاحيات: ${enabledLabels.map(escapeHtml).join(' • ') || '—'}
-          </div>
+          <div style="margin-bottom:8px"><span class="code-pill num">${escapeHtml(u.code)}</span></div>
+          <div style="font-size:12px;color:#667b90;margin-bottom:10px">الصلاحيات: ${enabledLabels.map(escapeHtml).join(' • ') || '—'}</div>
           <div class="btn-row">
             <a class="btn-primary btn-sm" style="text-decoration:none" href="${waUrl}" target="_blank" rel="noopener">إرسال الكود واتساب</a>
             <button type="button" class="btn-secondary btn-sm" data-copy-code="${escapeHtml(u.code)}">نسخ الكود</button>
@@ -1146,7 +1246,6 @@ function renderAdminUsersList() {
 
 // ---------- EVENT BINDING ----------
 function bindEvents() {
-  // Login Form
   $('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errBox = $('login-error');
@@ -1163,7 +1262,6 @@ function bindEvents() {
       return;
     }
 
-    // Cross-check with server for non-super-admin
     if (!verified.isSuperAdmin) {
       try {
         const q = new URLSearchParams({ phone, name });
@@ -1194,15 +1292,11 @@ function bindEvents() {
   });
 
   $('btn-request-code-wa').addEventListener('click', () => {
-    const url = buildRequestCodeWhatsAppUrl($('login-name').value, $('login-phone').value);
-    window.open(url, '_blank', 'noopener');
+    window.open(buildRequestCodeWhatsAppUrl($('login-name').value, $('login-phone').value), '_blank', 'noopener');
   });
 
-  $('btn-logout').addEventListener('click', () => {
-    forceLogout('');
-  });
+  $('btn-logout').addEventListener('click', () => forceLogout(''));
 
-  // Navigation
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
@@ -1210,11 +1304,38 @@ function bindEvents() {
     btn.addEventListener('click', () => switchTab(btn.dataset.goTab));
   });
 
-  // Sync & Assets Actions
   $('btn-sync-accounts').addEventListener('click', () => loadFixedAssets(true));
   $('btn-refresh-assets').addEventListener('click', () => loadFixedAssets(true));
-  $('btn-go-run-dep').addEventListener('click', () => switchTab('depreciation'));
   $('btn-export-assets-pdf').addEventListener('click', exportFixedAssetsPdf);
+
+  // Quick Batch Post from Spotlight Banner
+  $('btn-quick-batch-post').addEventListener('click', () => {
+    if (!hasPerm('runBatch') || !state.snapshot) return;
+    const mk = state.snapshot.summary?.nextDueMonthKey;
+    const dueKeys = (state.snapshot.depreciableItems || [])
+      .filter((it) => it.nextDueMonthKey === mk && it.profile.enabled && !it.isFullyDepreciated)
+      .map((it) => it.assetKey);
+
+    openConfirmModalForPayload({
+      mode: 'batch',
+      targetMonth: mk,
+      selectedAssetKeys: dueKeys,
+      entryDate: state.snapshot.summary?.nextDueEntryDate,
+      calcMethod: state.calcMethod,
+      createdBy: state.session?.name || '',
+      createdByPhone: state.session?.phone || '',
+    });
+  });
+
+  // Global & Depreciation Calculation Method Sync
+  const handleMethodChange = (val) => {
+    state.calcMethod = val === 'equal_12' ? 'equal_12' : 'actual_days';
+    $('global-calc-method').value = state.calcMethod;
+    $('dep-calc-method').value = state.calcMethod;
+    loadFixedAssets(false);
+  };
+  $('global-calc-method').addEventListener('change', (e) => handleMethodChange(e.target.value));
+  $('dep-calc-method').addEventListener('change', (e) => handleMethodChange(e.target.value));
 
   $('assets-filter-chips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
@@ -1231,21 +1352,47 @@ function bindEvents() {
     renderAssetsList();
   });
 
+  // Per-car actions right inside the Depreciable Assets Statement!
   $('assets-list').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-edit-asset]');
-    if (btn) openAssetProfileModal(btn.dataset.editAsset);
+    const postBtn = e.target.closest('[data-post-single]');
+    if (postBtn) {
+      if (!hasPerm('runSingle')) {
+        showToast('ليس لديك صلاحية ترحيل الإهلاك سيارة سيارة.');
+        return;
+      }
+      const key = postBtn.dataset.postSingle;
+      const it = state.snapshot?.depreciableItems?.find((x) => x.assetKey === key);
+      if (!it || !it.nextDueMonthKey) return;
+      openConfirmModalForPayload({
+        mode: 'single',
+        assetKey: key,
+        targetMonth: it.nextDueMonthKey,
+        entryDate: it.nextDueEntryDate,
+        calcMethod: state.calcMethod,
+        createdBy: state.session?.name || '',
+        createdByPhone: state.session?.phone || '',
+      });
+      return;
+    }
+
+    const editBtn = e.target.closest('[data-edit-item]');
+    if (editBtn) {
+      openAssetProfileModal(editBtn.dataset.editItem);
+    }
   });
 
-  // Asset Profile Modal
+  // Edit Asset Profile Modal
   $('apm-rate').addEventListener('input', updateAssetModalLiveCalc);
   $('apm-salvage').addEventListener('input', updateAssetModalLiveCalc);
 
   $('asset-profile-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const profile = {
-      accountId: Number($('apm-account-id').value),
+      assetKey: $('apm-asset-key').value,
+      accountId: Number($('apm-account-id').value) || null,
       annualRate: Number($('apm-rate').value),
       salvageValue: Number($('apm-salvage').value) || 0,
+      purchaseDate: $('apm-purchase-date').value || undefined,
       expenseAccountId: Number($('apm-expense-acc').value) || null,
       accumulatedAccountId: Number($('apm-accum-acc').value) || null,
       enabled: $('apm-enabled').checked,
@@ -1254,50 +1401,71 @@ function bindEvents() {
     try {
       const res = await apiFetch('/api/fixed-assets/profiles', {
         method: 'PUT',
-        body: JSON.stringify({ profile, updatedBy: state.session?.name || '' }),
+        body: JSON.stringify({ profile, calcMethod: state.calcMethod, updatedBy: state.session?.name || '' }),
       });
       state.snapshot = res.snapshot;
-      if (profile.enabled) state.selectedDepIds.add(profile.accountId);
-      else state.selectedDepIds.delete(profile.accountId);
       $('asset-profile-modal').hidden = true;
+      renderSpotlight();
       renderKpis();
       renderAssetsList();
-      renderDepreciationAssetSelector();
-      showToast('تم حفظ نسبة الإهلاك وربط الحسابات بنجاح ✓');
+      syncDepreciationControlsFromSnapshot();
+      showToast('تم حفظ إعدادات الإهلاك وتحديث الحسبة بنجاح ✓');
     } catch (err) {
       showToast(err.message || 'تعذر حفظ الإعدادات');
     }
   });
 
-  // Depreciation Controls
-  $('dep-period-type').addEventListener('change', () => {
-    syncPeriodFieldsVisibility();
-    updateDefaultEntryDate();
+  // Tab 2 Run Mode Switcher (Batch vs Single)
+  $('btn-mode-batch').addEventListener('click', () => setRunMode('batch', true));
+  $('btn-mode-single').addEventListener('click', () => setRunMode('single', true));
+
+  $('dep-target-month').addEventListener('change', (e) => {
+    state.targetMonth = e.target.value;
+    const chosen = (state.snapshot?.availableMonths || []).find((m) => m.monthKey === state.targetMonth);
+    if (chosen?.entryDate) $('dep-entry-date').value = chosen.entryDate;
+    selectAllDueForMonth(state.targetMonth);
+    renderBatchAssetCheckboxes();
     scheduleDepreciationPreview(true);
   });
-  ['dep-year', 'dep-month', 'dep-quarter', 'dep-half'].forEach((id) => {
-    $(id).addEventListener('change', () => {
-      updateDefaultEntryDate();
-      scheduleDepreciationPreview(true);
-    });
+
+  $('dep-single-asset').addEventListener('change', (e) => {
+    state.singleAssetKey = e.target.value;
+    const it = state.snapshot?.depreciableItems?.find((x) => x.assetKey === state.singleAssetKey);
+    if (it && it.nextDueMonthKey) {
+      state.targetMonth = it.nextDueMonthKey;
+      $('dep-target-month').value = state.targetMonth;
+      $('dep-entry-date').value = it.nextDueEntryDate || '';
+    }
+    scheduleDepreciationPreview(true);
   });
-  ['dep-days', 'dep-entry-date', 'dep-description'].forEach((id) => {
-    $(id).addEventListener('input', () => scheduleDepreciationPreview(false));
+
+  $('dep-entry-date').addEventListener('input', () => scheduleDepreciationPreview(false));
+  $('dep-description').addEventListener('input', () => scheduleDepreciationPreview(false));
+
+  $('btn-select-all-due').addEventListener('click', () => {
+    selectAllDueForMonth(state.targetMonth);
+    renderBatchAssetCheckboxes();
+    scheduleDepreciationPreview(true);
   });
-  $('dep-allow-duplicate').addEventListener('change', () => {
-    if (state.currentPlan) renderDepreciationPreview(state.currentPlan);
+  $('btn-clear-all-due').addEventListener('click', () => {
+    state.selectedAssetKeys.clear();
+    renderBatchAssetCheckboxes();
+    scheduleDepreciationPreview(true);
   });
+
   $('dep-asset-selector').addEventListener('change', (e) => {
     const cb = e.target.closest('.dep-asset-cb');
     if (!cb) return;
-    const id = Number(cb.value);
-    if (cb.checked) state.selectedDepIds.add(id);
-    else state.selectedDepIds.delete(id);
+    if (cb.checked) state.selectedAssetKeys.add(cb.value);
+    else state.selectedAssetKeys.delete(cb.value);
     scheduleDepreciationPreview(true);
   });
+
   $('btn-recalc-preview').addEventListener('click', () => fetchDepreciationPreview());
-  $('btn-execute-depreciation').addEventListener('click', openConfirmRunModal);
-  $('btn-confirm-post-qoyod').addEventListener('click', executeDepreciationRun);
+  $('btn-execute-depreciation').addEventListener('click', () => {
+    openConfirmModalForPayload(getDepreciationFormPayload());
+  });
+  $('btn-confirm-post-qoyod').addEventListener('click', executePendingDepreciationRun);
 
   $('history-filter-chips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
@@ -1356,7 +1524,7 @@ function bindEvents() {
         }),
       });
       fb.className = 'alert-box alert-success field-full';
-      fb.textContent = `${res.message} (حسابات الأصول بالصفحة الأولى: ${res.counts?.fixedAssetsPage1 ?? 0} | المجمع: ${res.counts?.accumulatedPage1 ?? 0} | المصروف: ${res.counts?.expensePage1 ?? 0})`;
+      fb.textContent = `${res.message} (أصول: ${res.counts?.fixedAssetsPage1 ?? 0} | مجمع: ${res.counts?.accumulatedPage1 ?? 0} | مصروف: ${res.counts?.expensePage1 ?? 0})`;
       fb.hidden = false;
       await loadBootstrap();
       await loadFixedAssets(true);
@@ -1493,7 +1661,6 @@ function bindEvents() {
     }
   });
 
-  // Modal close handlers
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => {
       $(btn.dataset.closeModal).hidden = true;
@@ -1515,7 +1682,6 @@ async function enterApp() {
   $('auth-screen').hidden = true;
   $('app').hidden = false;
   applyPermissionsToUI();
-  initDepreciationControls();
   renderAdminPermsCheckboxes();
   await loadBootstrap();
   await loadFixedAssets(false);

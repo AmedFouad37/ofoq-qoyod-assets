@@ -249,6 +249,161 @@ button, input, select, textarea {
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
+/* Spotlight Card for Next Due Depreciation Month */
+.due-spotlight-card {
+  background: linear-gradient(135deg, #0f2942 0%, #194066 100%);
+  color: #ffffff;
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  margin-bottom: 12px;
+  border: 1.5px solid rgba(200, 138, 43, 0.72);
+  box-shadow: 0 10px 26px rgba(15, 41, 66, 0.22);
+}
+.due-spotlight-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.due-eyebrow {
+  display: block;
+  font-size: 12px;
+  color: #fde68a;
+  font-weight: 700;
+}
+.due-month-title {
+  margin: 2px 0;
+  font-size: 22px;
+  font-weight: 800;
+  color: #ffffff;
+}
+.due-meta-sub {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.82);
+}
+.due-amount-box {
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(200, 138, 43, 0.55);
+  border-radius: 14px;
+  padding: 10px 14px;
+  text-align: center;
+  min-width: 175px;
+}
+.due-amount-box span {
+  display: block;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.84);
+}
+.due-amount-box strong {
+  display: block;
+  font-size: 21px;
+  font-weight: 800;
+  color: #fde68a;
+}
+.due-spotlight-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.btn-gold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: linear-gradient(135deg, #c88a2b 0%, #dda242 100%);
+  color: #0f2942;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 9px 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.btn-gold:hover:not(:disabled) { filter: brightness(1.06); }
+.btn-gold:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-outline-light {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: var(--radius-sm);
+  padding: 8px 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.btn-outline-light:hover { background: rgba(255, 255, 255, 0.22); }
+.method-select {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.method-select option { color: #0f2942; background: #ffffff; }
+
+/* Asset Due Month Strip inside each car card */
+.asset-due-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #fdf6e7;
+  border: 1px solid #ecc97b;
+  border-radius: 10px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.asset-due-strip.done-strip {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+}
+
+/* Mode Switch Bar (Batch vs Single Car) */
+.mode-switch-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.mode-tab {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+  font-weight: 800;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.mode-tab.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+  box-shadow: 0 4px 12px rgba(15, 41, 66, 0.18);
+}
+.batch-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 14px 0 8px;
+}
+.asset-check-item.already-done {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  opacity: 0.85;
+}
+
 /* KPI Cards */
 .kpi-grid {
   display: grid;

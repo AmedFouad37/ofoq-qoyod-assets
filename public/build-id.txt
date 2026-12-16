@@ -1,1 +1,1 @@
-1.0.0-ofoq-assets
+1.1.0-ofoq-assets-fleet

@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=1.0.0">
+  <link rel="stylesheet" href="/styles.css?v=1.1.0">
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
 </head>
 <body>
@@ -25,7 +25,7 @@
       <div class="auth-brand">
         <img src="/icons/logo.png" alt="شعار شركة أفق البناء والأعمار" width="76" height="76">
         <h1 id="auth-company-name">شركة أفق البناء والأعمار</h1>
-        <p>نظام الأصول الثابتة وتشغيل الإهلاك — ربط قيود</p>
+        <p>كشف الأصول القابلة للإهلاك وتشغيل الإهلاك — ربط قيود</p>
       </div>
 
       <form id="login-form" class="form-grid" novalidate>
@@ -52,7 +52,7 @@
         </div>
       </form>
       <p class="helper-note" style="margin-top:14px">
-        يتم حفظ التفعيل تلقائياً على جهازك وتحديد الشاشات المتاحة حسب صلاحيات حسابك.
+        يتم حفظ التفعيل تلقائياً على جهازك وتحديد صلاحيات الترحيل (دفعة واحدة أو سيارة سيارة) حسب حسابك.
       </p>
     </div>
   </div>
@@ -67,7 +67,7 @@
           </div>
           <div class="brand-text">
             <h1 id="header-company-name">شركة أفق البناء والأعمار</h1>
-            <p>الأصول الثابتة وتشغيل الإهلاك — قيود</p>
+            <p>كشف الأصول القابلة للإهلاك — قيود</p>
           </div>
         </div>
         <div class="header-actions">
@@ -105,14 +105,42 @@
     </div>
 
     <main class="main-content">
-      <!-- TAB 1: FIXED ASSETS OVERVIEW -->
-      <section id="tab-assets" class="tab-panel active" aria-label="الأصول الثابتة">
+      <!-- TAB 1: DEPRECIABLE ASSETS STATEMENT -->
+      <section id="tab-assets" class="tab-panel active" aria-label="كشف الأصول القابلة للإهلاك">
+        <!-- Spotlight Card: Next Due Month & Expected Monthly Depreciation -->
+        <div class="due-spotlight-card" id="next-due-spotlight">
+          <div class="due-spotlight-top">
+            <div>
+              <span class="due-eyebrow">الشهر المفترض ترحيله كإهلاك (بناءً على آخر قيود مهلكة)</span>
+              <h2 class="due-month-title" id="spot-next-month">جاري التحليل...</h2>
+              <div class="due-meta-sub" id="spot-next-meta">تاريخ القيد المفترض: —</div>
+            </div>
+            <div class="due-amount-box">
+              <span>الإهلاك الشهري المفترض ترحيله</span>
+              <strong class="num" id="spot-next-amount">0.00</strong>
+            </div>
+          </div>
+
+          <div class="due-spotlight-actions">
+            <button type="button" id="btn-quick-batch-post" class="btn-gold">
+              ▶ ترحيل الشهر دفعة واحدة
+            </button>
+            <button type="button" id="btn-export-assets-pdf" class="btn-outline-light">
+              📄 كشف الأصول القابلة للإهلاك PDF
+            </button>
+            <select id="global-calc-method" class="method-select" title="طريقة احتساب الإهلاك الشهري">
+              <option value="actual_days">احتساب بأيام الشهر الفعلية ÷ 365 (مطابق لقيود)</option>
+              <option value="equal_12">قسط شهري ثابت (السنوي ÷ 12)</option>
+            </select>
+          </div>
+        </div>
+
         <!-- KPI Summary Grid -->
         <div class="kpi-grid">
           <div class="kpi-card kpi-navy">
             <span class="kpi-label">إجمالي تكلفة الأصول</span>
             <strong class="kpi-value num" id="kpi-total-cost">0.00</strong>
-            <span class="kpi-sub" id="kpi-assets-count">0 أصول نشطة</span>
+            <span class="kpi-sub" id="kpi-assets-count">0 أصل قابل للإهلاك</span>
           </div>
           <div class="kpi-card kpi-gold">
             <span class="kpi-label">إجمالي مجمع الإهلاك</span>
@@ -125,115 +153,60 @@
             <span class="kpi-sub">التكلفة − مجمع الإهلاك</span>
           </div>
           <div class="kpi-card kpi-slate">
-            <span class="kpi-label">رصيد مصروف الإهلاك</span>
+            <span class="kpi-label">مصروف الإهلاك في قيود</span>
             <strong class="kpi-value num" id="kpi-total-expense">0.00</strong>
             <span class="kpi-sub" id="kpi-last-sync">آخر مزامنة: —</span>
           </div>
         </div>
 
-        <!-- Quick Action Bar -->
-        <div class="action-bar-card">
-          <div class="action-bar-left">
-            <button type="button" id="btn-go-run-dep" class="btn-primary">
-              ▶ تشغيل الإهلاك الآن
-            </button>
-            <button type="button" id="btn-export-assets-pdf" class="btn-secondary">
-              📄 كشف الأصول PDF
-            </button>
-          </div>
-          <button type="button" id="btn-refresh-assets" class="text-btn">↻ مزامنة قيود</button>
-        </div>
-
-        <!-- Filter & Search Card -->
+        <!-- Depreciable Assets Statement Card -->
         <div class="card">
           <div class="card-header">
-            <h2>سجل حسابات الأصول الثابتة والإهلاك (حي من قيود)</h2>
+            <h2>كشف الأصول القابلة للإهلاك (سيارة سيارة + الأصول الثابتة)</h2>
+            <button type="button" id="btn-refresh-assets" class="text-btn">↻ مزامنة قيود</button>
           </div>
 
           <div class="filter-chips" id="assets-filter-chips">
-            <button type="button" class="chip active" data-filter="active">الأصول النشطة (ذات رصيد)</button>
-            <button type="button" class="chip" data-filter="all">جميع حسابات الأصول</button>
-            <button type="button" class="chip" data-filter="dep-accounts">حسابات المجمع والمصروف</button>
+            <button type="button" class="chip active" data-filter="depreciable">كشف الأصول القابلة للإهلاك</button>
+            <button type="button" class="chip" data-filter="due-next">المستحقة للشهر القادم فقط</button>
+            <button type="button" class="chip" data-filter="accounts">حسابات الأصول والإهلاك (قيود)</button>
           </div>
 
           <div class="search-wrap">
-            <input type="search" id="assets-search" placeholder="ابحث برقم الحساب أو اسم الأصل (مثال: سيارات، 120101، داش كام)...">
+            <input type="search" id="assets-search" placeholder="ابحث باسم السيارة أو اللوحة أو رقم الهيكل أو الأصل (مثال: شانجان، هيونداي، 1122، داش كام)...">
           </div>
 
-          <div id="assets-loading" class="empty-state" hidden>جاري سحب أرصدة الأصول الثابتة من قيود...</div>
+          <div id="assets-loading" class="empty-state" hidden>جاري سحب كشف السيارات والأصول القابلة للإهلاك من قيود...</div>
           <div id="assets-error" class="alert-box alert-error" hidden></div>
           <div id="assets-list" class="assets-list"></div>
         </div>
       </section>
 
-      <!-- TAB 2: RUN DEPRECIATION -->
-      <section id="tab-depreciation" class="tab-panel" aria-label="تشغيل الإهلاك">
-        <!-- Step 1: Period & Options -->
+      <!-- TAB 2: RUN DEPRECIATION (BATCH OR CAR-BY-CAR) -->
+      <section id="tab-depreciation" class="tab-panel" aria-label="تشغيل وترحيل الإهلاك">
+        <!-- Mode Switcher: Batch vs Single Car -->
         <div class="card">
           <div class="card-header">
             <h2>
               <span class="step-dot">1</span>
-              تحديد فترة تشغيل الإهلاك الآلي
+              طريقة الترحيل والشهر المستحق
             </h2>
-            <span class="badge badge-info">حساب تلقائي حسب النسبة السنوية</span>
+            <span class="badge badge-info">حساب تلقائي 100%</span>
+          </div>
+
+          <div class="mode-switch-bar" id="run-mode-bar">
+            <button type="button" class="mode-tab active" data-run-mode="batch" id="btn-mode-batch">
+              📦 ترحيل دفعة واحدة (مجموعة / جميع الأصول)
+            </button>
+            <button type="button" class="mode-tab" data-run-mode="single" id="btn-mode-single">
+              🚗 ترحيل سيارة سيارة (أصل واحد)
+            </button>
           </div>
 
           <div class="form-grid">
             <div class="field">
-              <label for="dep-period-type">نوع فترة الإهلاك</label>
-              <select id="dep-period-type">
-                <option value="monthly">شهري (قسط شهر واحد = السنوي ÷ 12)</option>
-                <option value="quarterly">ربع سنوي (3 أشهر = السنوي ÷ 4)</option>
-                <option value="semiannual">نصف سنوي (6 أشهر = السنوي ÷ 2)</option>
-                <option value="annual">سنوي كامل (12 شهراً)</option>
-                <option value="days">عدد أيام محدد (الأيام ÷ 365)</option>
-              </select>
-            </div>
-
-            <div class="field" id="field-dep-year">
-              <label for="dep-year">السنة المالية</label>
-              <input type="number" id="dep-year" class="input-ltr num" min="2020" max="2040">
-            </div>
-
-            <div class="field" id="field-dep-month">
-              <label for="dep-month">الشهر</label>
-              <select id="dep-month">
-                <option value="1">يناير (01)</option>
-                <option value="2">فبراير (02)</option>
-                <option value="3">مارس (03)</option>
-                <option value="4">أبريل (04)</option>
-                <option value="5">مايو (05)</option>
-                <option value="6">يونيو (06)</option>
-                <option value="7">يوليو (07)</option>
-                <option value="8">أغسطس (08)</option>
-                <option value="9">سبتمبر (09)</option>
-                <option value="10">أكتوبر (10)</option>
-                <option value="11">نوفمبر (11)</option>
-                <option value="12">ديسمبر (12)</option>
-              </select>
-            </div>
-
-            <div class="field" id="field-dep-quarter" hidden>
-              <label for="dep-quarter">الربع</label>
-              <select id="dep-quarter">
-                <option value="1">الربع الأول (يناير - مارس)</option>
-                <option value="2">الربع الثاني (أبريل - يونيو)</option>
-                <option value="3">الربع الثالث (يوليو - سبتمبر)</option>
-                <option value="4">الربع الرابع (أكتوبر - ديسمبر)</option>
-              </select>
-            </div>
-
-            <div class="field" id="field-dep-half" hidden>
-              <label for="dep-half">النصف</label>
-              <select id="dep-half">
-                <option value="1">النصف الأول (يناير - يونيو)</option>
-                <option value="2">النصف الثاني (يوليو - ديسمبر)</option>
-              </select>
-            </div>
-
-            <div class="field" id="field-dep-days" hidden>
-              <label for="dep-days">عدد الأيام</label>
-              <input type="number" id="dep-days" class="input-ltr num" min="1" max="366" value="30">
+              <label for="dep-target-month">الشهر المفترض ترحيله <span class="req">*</span></label>
+              <select id="dep-target-month"></select>
             </div>
 
             <div class="field">
@@ -241,14 +214,36 @@
               <input type="date" id="dep-entry-date" class="input-ltr num">
             </div>
 
+            <div class="field" id="field-single-asset" hidden>
+              <label for="dep-single-asset">اختر السيارة / الأصل <span class="req">*</span></label>
+              <select id="dep-single-asset"></select>
+            </div>
+
+            <div class="field">
+              <label for="dep-calc-method">طريقة الاحتساب</label>
+              <select id="dep-calc-method">
+                <option value="actual_days">أيام الشهر الفعلية ÷ 365 (مطابق لقيود)</option>
+                <option value="equal_12">قسط شهري ثابت (السنوي ÷ 12)</option>
+              </select>
+            </div>
+
             <div class="field field-full">
-              <label for="dep-description">بيان القيد المحاسبي (اختياري — يُولَّد تلقائياً إذا تُرك فارغاً)</label>
-              <input type="text" id="dep-description" placeholder="مثال: قيد إهلاك الأصول الثابتة لشهر ديسمبر 2026">
+              <label for="dep-description">بيان القيد (اختياري — يُولَّد تلقائياً متضمناً الشهر واسم السيارة/الدفعة)</label>
+              <input type="text" id="dep-description" placeholder="اتركه فارغاً لتوليد البيان المحاسبي تلقائياً">
             </div>
           </div>
 
-          <div class="sub-section-title">الأصول المشمولة في تشغيل الإهلاك:</div>
-          <div id="dep-asset-selector" class="asset-check-list"></div>
+          <!-- Batch Selection List -->
+          <div id="batch-selector-wrap">
+            <div class="batch-head-row">
+              <span class="sub-section-title" style="margin:0">الأصول المستحقة في هذا الشهر:</span>
+              <div class="btn-row">
+                <button type="button" id="btn-select-all-due" class="text-btn">تحديد كل المستحق</button>
+                <button type="button" id="btn-clear-all-due" class="text-btn">إلغاء التحديد</button>
+              </div>
+            </div>
+            <div id="dep-asset-selector" class="asset-check-list"></div>
+          </div>
         </div>
 
         <!-- Step 2: Strict Auto-Calculated Preview & Double Entry -->
@@ -256,34 +251,27 @@
           <div class="card-header">
             <h2>
               <span class="step-dot">2</span>
-              معاينة الاحتساب الآلي والقيد المحاسبي
+              بيان قيمة الإهلاك الشهري ومعاينة القيد المحاسبي
             </h2>
             <button type="button" id="btn-recalc-preview" class="text-btn">↻ إعادة الحساب</button>
-          </div>
-
-          <div id="dep-duplicate-warning" class="alert-box alert-warning" hidden>
-            <div id="dep-duplicate-text"></div>
-            <label class="checkbox-row" style="margin-top:8px">
-              <input type="checkbox" id="dep-allow-duplicate">
-              <span>أؤكد رغبتي في ترحيل قيد إضافي لهذه الفترة رغم تشغيلها مسبقاً</span>
-            </label>
           </div>
 
           <div id="dep-preview-error" class="alert-box alert-error" hidden></div>
 
           <div class="table-wrap">
-            <table class="data-table" id="dep-breakdown-table">
+            <table class="data-table">
               <thead>
                 <tr>
-                  <th>الأصل</th>
+                  <th>الأصل / السيارة</th>
                   <th>التكلفة</th>
                   <th>النسبة</th>
-                  <th>القسط المحسوب</th>
-                  <th>صافي بعد الإهلاك</th>
+                  <th>الأيام</th>
+                  <th>الإهلاك المفترض</th>
+                  <th>صافي بعد الترحيل</th>
                 </tr>
               </thead>
               <tbody id="dep-breakdown-tbody">
-                <tr><td colspan="5" class="muted-cell">جاري احتساب الإهلاك الآلي...</td></tr>
+                <tr><td colspan="6" class="muted-cell">جاري احتساب الإهلاك الشهري...</td></tr>
               </tbody>
             </table>
           </div>
@@ -291,13 +279,13 @@
           <div id="dep-skipped-box" class="skipped-box" hidden></div>
 
           <!-- Balanced Journal Entry Preview -->
-          <div class="je-preview-box" id="dep-je-box">
+          <div class="je-preview-box">
             <div class="je-preview-header">
-              <strong>معاينة قيد اليومية (Journal Entry) الذي سيُرحَّل إلى قيود</strong>
-              <span class="badge badge-success" id="dep-je-balance-badge">متوازن ✓</span>
+              <strong>معاينة قيد اليومية الذي سيُرحَّل إلى قيود</strong>
+              <span class="badge badge-success">متوازن ✓</span>
             </div>
             <div class="table-wrap">
-              <table class="data-table je-table">
+              <table class="data-table">
                 <thead>
                   <tr>
                     <th>الحساب في قيود</th>
@@ -320,18 +308,18 @@
 
           <div class="run-cta-wrap">
             <button type="button" id="btn-execute-depreciation" class="btn-primary btn-lg" disabled>
-              ▶ تشغيل وترحيل قيد الإهلاك إلى قيود الآن
+              ▶ ترحيل قيد الإهلاك إلى قيود الآن
             </button>
             <p class="helper-note">
-              يتم الحساب تلقائياً بنسبة الإهلاك السنوية المُعتمدة وترحيل القيد مباشرة إلى قيود عبر <code>POST /2.0/journal_entries</code>.
+              بمجرد الترحيل يتحدث الشهر المفترض التالي تلقائياً لكل أصل/سيارة تم ترحيلها دون التأثير على بقية الأصول.
             </p>
           </div>
         </div>
 
-        <!-- Step 3: History of Depreciation Runs & Qoyod Entries -->
+        <!-- Step 3: History -->
         <div class="card">
           <div class="card-header">
-            <h2>سجل تشغيلات الإهلاك والقيود المرحّلة</h2>
+            <h2>سجل قيود الإهلاك المرحّلة</h2>
             <span class="badge badge-neutral" id="dep-runs-count">0</span>
           </div>
 
@@ -361,8 +349,8 @@
               <code id="settings-masked-key" class="num">—</code>
             </div>
             <div>
-              <span class="summary-k">التخزين السحابي:</span>
-              <strong id="settings-cloud-kv">—</strong>
+              <span class="summary-k">التتبع الدائم للقيود:</span>
+              <strong id="settings-cloud-kv">مباشر عبر قيود ✓</strong>
             </div>
           </div>
 
@@ -411,7 +399,7 @@
       <section id="tab-admin" class="tab-panel" aria-label="إدارة المستخدمين">
         <div class="card">
           <div class="card-header">
-            <h2>إضافة / تعديل مستخدم وتوليد كود التفعيل</h2>
+            <h2>إضافة / تعديل مستخدم وتحديد صلاحيات الترحيل</h2>
           </div>
 
           <form id="admin-user-form" class="form-grid" novalidate>
@@ -426,7 +414,7 @@
             </div>
 
             <div class="field field-full">
-              <label>الصلاحيات المسموحة:</label>
+              <label>الصلاحيات المسموحة (يمكنك منح الترحيل دفعة واحدة أو سيارة سيارة أو كليهما):</label>
               <div id="admin-perms-grid" class="perms-grid"></div>
             </div>
 
@@ -472,7 +460,7 @@
           <path d="M3 9h18"/>
           <path d="M9 21V9"/>
         </svg>
-        <span>الأصول الثابتة</span>
+        <span>كشف الأصول</span>
       </button>
 
       <button type="button" class="nav-btn" data-tab="depreciation">
@@ -511,6 +499,7 @@
         <button type="button" class="modal-close" data-close-modal="asset-profile-modal">&times;</button>
       </div>
       <form id="asset-profile-form" class="form-grid" novalidate>
+        <input type="hidden" id="apm-asset-key">
         <input type="hidden" id="apm-account-id">
         <div class="field field-full">
           <div class="asset-mini-banner" id="apm-asset-banner"></div>
@@ -527,25 +516,30 @@
         </div>
 
         <div class="field field-full">
-          <label for="apm-expense-acc">حساب مصروف الإهلاك (الطرف المدين في القيد) <span class="req">*</span></label>
+          <label for="apm-purchase-date">تاريخ الشراء / بدء الإهلاك</label>
+          <input type="date" id="apm-purchase-date" class="input-ltr num">
+        </div>
+
+        <div class="field field-full">
+          <label for="apm-expense-acc">حساب مصروف الإهلاك (الطرف المدين) <span class="req">*</span></label>
           <select id="apm-expense-acc" required></select>
         </div>
 
         <div class="field field-full">
-          <label for="apm-accum-acc">حساب مجمع الإهلاك (الطرف الدائن في القيد) <span class="req">*</span></label>
+          <label for="apm-accum-acc">حساب مجمع الإهلاك (الطرف الدائن) <span class="req">*</span></label>
           <select id="apm-accum-acc" required></select>
         </div>
 
         <div class="field field-full">
           <label class="checkbox-row">
             <input type="checkbox" id="apm-enabled" checked>
-            <span>تضمين هذا الأصل تلقائياً عند تشغيل الإهلاك</span>
+            <span>تضمين هذا الأصل تلقائياً في الدفعة الواحدة</span>
           </label>
         </div>
 
         <div class="field field-full">
-          <label for="apm-notes">ملاحظات الأصل (اختياري)</label>
-          <input type="text" id="apm-notes" placeholder="مثال: إهلاك السيارات بنسبة 25% سنوياً بالقسط الثابت">
+          <label for="apm-notes">ملاحظات (اختياري)</label>
+          <input type="text" id="apm-notes">
         </div>
 
         <div class="field field-full">
@@ -553,18 +547,18 @@
         </div>
 
         <div class="field field-full btn-row">
-          <button type="submit" class="btn-primary">حفظ إعدادات الإهلاك</button>
+          <button type="submit" class="btn-primary">حفظ التعديلات</button>
           <button type="button" class="btn-secondary" data-close-modal="asset-profile-modal">إلغاء</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Modal: Confirm Depreciation Run -->
+  <!-- Modal: Confirm Depreciation Run (Batch OR Single Car!) -->
   <div id="confirm-run-modal" class="modal-overlay" hidden>
-    <div class="modal-card">
+    <div class="modal-card modal-card-lg">
       <div class="modal-header">
-        <h3>تأكيد ترحيل قيد الإهلاك إلى قيود</h3>
+        <h3 id="confirm-run-title">تأكيد ترحيل قيد الإهلاك إلى قيود</h3>
         <button type="button" class="modal-close" data-close-modal="confirm-run-modal">&times;</button>
       </div>
       <div id="confirm-run-body" class="modal-body-stack"></div>
@@ -607,9 +601,8 @@
     </div>
   </div>
 
-  <!-- Toast Container -->
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="/app.js?v=1.0.0"></script>
+  <script type="module" src="/app.js?v=1.1.0"></script>
 </body>
 </html>

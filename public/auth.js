@@ -9,23 +9,26 @@ export const SUPER_ADMIN = {
 };
 
 export const PERM_BITS = {
-  assets: 1 << 0,          // 1  - عرض شاشة الأصول الثابتة والتقارير
-  runDepreciation: 1 << 1, // 2  - تشغيل وترحيل قيود الإهلاك إلى قيود
-  editRates: 1 << 2,       // 4  - تعديل نسب الإهلاك وربط الحسابات
-  settings: 1 << 3,        // 8  - الإعدادات وربط قيود (API)
-  admin: 1 << 4,           // 16 - صلاحية الأدمن وإدارة المستخدمين
+  assets: 1 << 0,     // 1  - عرض كشف الأصول القابلة للإهلاك والتقارير
+  runBatch: 1 << 1,   // 2  - صلاحية ترحيل الإهلاك دفعة واحدة
+  editRates: 1 << 2,  // 4  - تعديل نسب الإهلاك وربط الحسابات
+  settings: 1 << 3,   // 8  - الإعدادات وربط قيود (API)
+  admin: 1 << 4,      // 16 - صلاحية الأدمن وإدارة المستخدمين
+  runSingle: 1 << 5,  // 32 - صلاحية ترحيل الإهلاك سيارة سيارة (أصل بأصل)
 };
 
 export const ALL_PERMS_MASK =
   PERM_BITS.assets |
-  PERM_BITS.runDepreciation |
+  PERM_BITS.runBatch |
+  PERM_BITS.runSingle |
   PERM_BITS.editRates |
   PERM_BITS.settings |
   PERM_BITS.admin;
 
 export const PERM_LABELS = [
-  { key: 'assets', bit: PERM_BITS.assets, label: 'عرض الأصول الثابتة والتقارير' },
-  { key: 'runDepreciation', bit: PERM_BITS.runDepreciation, label: 'تشغيل وترحيل قيود الإهلاك إلى قيود' },
+  { key: 'assets', bit: PERM_BITS.assets, label: 'عرض كشف الأصول القابلة للإهلاك والتقارير' },
+  { key: 'runBatch', bit: PERM_BITS.runBatch, label: 'صلاحية ترحيل الإهلاك دفعة واحدة' },
+  { key: 'runSingle', bit: PERM_BITS.runSingle, label: 'صلاحية ترحيل الإهلاك سيارة سيارة (أصل بأصل)' },
   { key: 'editRates', bit: PERM_BITS.editRates, label: 'تعديل نسب الإهلاك وربط الحسابات' },
   { key: 'settings', bit: PERM_BITS.settings, label: 'شاشة الإعدادات وربط قيود (API)' },
   { key: 'admin', bit: PERM_BITS.admin, label: 'صلاحية الأدمن (إدارة المستخدمين)' },
@@ -134,7 +137,8 @@ export function maskToPermissions(mask) {
   const m = Number(mask) || 0;
   return {
     assets: Boolean(m & PERM_BITS.assets),
-    runDepreciation: Boolean(m & PERM_BITS.runDepreciation),
+    runBatch: Boolean(m & PERM_BITS.runBatch),
+    runSingle: Boolean(m & PERM_BITS.runSingle),
     editRates: Boolean(m & PERM_BITS.editRates),
     settings: Boolean(m & PERM_BITS.settings),
     admin: Boolean(m & PERM_BITS.admin),
@@ -144,7 +148,8 @@ export function maskToPermissions(mask) {
 export function permissionsToMask(perms) {
   let mask = 0;
   if (perms?.assets) mask |= PERM_BITS.assets;
-  if (perms?.runDepreciation) mask |= PERM_BITS.runDepreciation;
+  if (perms?.runBatch) mask |= PERM_BITS.runBatch;
+  if (perms?.runSingle) mask |= PERM_BITS.runSingle;
   if (perms?.editRates) mask |= PERM_BITS.editRates;
   if (perms?.settings) mask |= PERM_BITS.settings;
   if (perms?.admin) mask |= PERM_BITS.admin;
