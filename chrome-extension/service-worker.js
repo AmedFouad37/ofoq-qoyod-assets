@@ -7,7 +7,7 @@
 // - Resolves Asset IDs & submits DE form 100% first-party inside Qoyod's MAIN world, then auto-closes the window.
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
-const EXT_VERSION = '1.7.2';
+const EXT_VERSION = '1.7.3';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -278,8 +278,8 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       };
     }
 
-    // Unified exclusive selector for Bootstrap Multiselect, Bootstrap-Select, Select2 (single & multiple), Chosen & native <select>
-    // NEVER leaves "جميع التصنيفات" (All) checked alongside the target option, and NEVER toggles off an already-selected item!
+    // Real Select2 v4 (single, multiple, & remote AJAX search) + Bootstrap Multiselect / Selectpicker helper!
+    // NOTE: Select2 v4 binds selection to `mouseup` (with `which: 1`) on `.select2-results__option[aria-selected]`!
     const rebuildWidgetIfNeeded = (sel) => {
       if (!$) return;
       const $s = $(sel);
@@ -288,107 +288,190 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       try { if ($s.data('chosen')) $s.trigger('chosen:updated'); } catch {}
     };
 
-    const selectExclusively = async (sel, val, labelHint = '') => {
-      const strVal = String(val);
-      const wrap = sel.closest('.form-group, .col-sm-8, .col-md-8, .col-lg-8, .input-group') || sel.parentElement;
-
-      // 1) Bootstrap Multiselect / custom checkbox menu: uncheck all OTHER checked boxes ("All" / "جميع التصنيفات") first!
-      const menuCheckboxes = wrap
-        ? Array.from(
-            wrap.querySelectorAll(
-              '.multiselect-container input[type="checkbox"], .multiselect-container input[type="radio"], .ms-drop input[type="checkbox"], .SumoSelect input[type="checkbox"]'
-            )
-          )
-        : [];
-
-      if (menuCheckboxes.length > 0) {
-        for (const cb of menuCheckboxes) {
-          if (cb.checked && String(cb.value) !== strVal) {
-            try { cb.click(); } catch {}
-          }
-        }
-        await sleep(80);
-        const targetCb =
-          menuCheckboxes.find((cb) => String(cb.value) === strVal) ||
-          menuCheckboxes.find((cb) => labelHint && normAr(cb.closest('label')?.textContent || '').includes(normAr(labelHint)));
-        if (targetCb && !targetCb.checked) {
-          try { targetCb.click(); } catch {}
-          await sleep(120);
-        }
-      }
-
-      // 2) Plugin APIs (Bootstrap Multiselect / Bootstrap-Select)
-      if ($) {
-        const $s = $(sel);
-        if (typeof $s.multiselect === 'function') {
-          try { $s.multiselect('deselectAll', false); } catch {}
-          try { $s.multiselect('select', strVal, true); } catch {}
-          try { $s.multiselect('updateButtonText'); } catch {}
-        }
-        if (typeof $s.selectpicker === 'function') {
-          try { $s.selectpicker('deselectAll'); } catch {}
-          try { $s.selectpicker('val', sel.multiple ? [strVal] : strVal); } catch {}
-          try { $s.selectpicker('refresh'); } catch {}
-        }
-      }
-
-      // 3) Enforce strictly exclusive selection on underlying <select> & notify jQuery / Select2 safely
-      let matchedOptionEl = null;
-      for (const opt of sel.options) {
-        const isMatch = String(opt.value) === strVal;
-        opt.selected = isMatch;
-        if (isMatch) matchedOptionEl = opt;
-      }
-      if (!sel.multiple) sel.value = strVal;
-
-      sel.dispatchEvent(new Event('input', { bubbles: true }));
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-
-      if ($) {
-        const $s = $(sel);
-        try {
-          if (sel.multiple && $s.data('select2')) {
-            $s.val(null);
-          }
-          $s.val(sel.multiple ? [strVal] : strVal);
-        } catch {}
-        try { $s.trigger('change'); } catch {}
-        if ($s.data('select2')) {
-          try {
-            const s2Event = $.Event('select2:select', {
-              params: {
-                data: {
-                  id: strVal,
-                  text: matchedOptionEl ? matchedOptionEl.textContent.trim() : String(labelHint || strVal),
-                  element: matchedOptionEl || undefined,
-                  selected: true,
-                },
-              },
-            });
-            $s.trigger(s2Event);
-          } catch {}
-        }
+    const waitSelect2LoadingDone = async (s2, maxMs = 3200) => {
+      const steps = Math.ceil(maxMs / 160);
+      for (let i = 0; i < steps; i += 1) {
+        const container = s2?.$results?.[0] || document.querySelector('.select2-container--open .select2-results__options');
+        const loading = container?.querySelector('.loading-results, .select2-results__option--load-more');
+        const txt = normAr(container?.textContent || '');
+        if (!loading && !txt.includes(normAr('جاري البحث')) && !txt.includes('searching')) break;
+        await sleep(160);
       }
     };
 
-    // STEP 2: Pick Classification ("السيارات") EXCLUSIVELY (unchecking "جميع التصنيفات" / "All"!)
-    let bestCatOpt = null;
-    let bestCatScore = 0;
-    for (const o of catSel.options) {
-      if (/^all$/i.test(o.value) || normAr(o.textContent).includes(normAr('جميع التصنيفات'))) continue;
-      const sc = scoreMatch(o.textContent, [cfg.classification || 'سيارات', 'السيارات', 'سيارات', 'Fleet', 'Vehicles']);
-      if (sc > bestCatScore) {
-        bestCatScore = sc;
-        bestCatOpt = o;
-      }
-    }
-    if (!bestCatOpt || bestCatScore < 60) {
-      return { ok: false, error: 'تعذر إيجاد تصنيف الأصل (السيارات) داخل قيود.' };
-    }
-    await selectExclusively(catSel, bestCatOpt.value, bestCatOpt.textContent.trim());
+    const selectViaRealWidgetSearch = async (sel, { wantedCandidates = [], searchQueries = [], excludePatterns = [] }) => {
+      const s2 = $ ? $(sel).data('select2') : null;
 
-    // Wait up to 5s for Qoyod's real AJAX to populate the 28 cars into Fixed Assets & #classification_info_posting
-    for (let w = 0; w < 20; w += 1) {
+      // Step A: Clear all pre-selected values (e.g. "جميع التصنيفات" / "All") cleanly first!
+      for (const opt of sel.options) opt.selected = false;
+      if ($) {
+        try {
+          $(sel).val(sel.multiple ? [] : '').trigger('change');
+        } catch {}
+      }
+      await sleep(180);
+
+      // Step B: Real Select2 open + search + `mouseup (which: 1)` on `.select2-results__option`!
+      if (s2) {
+        const queriesToTry = searchQueries.length ? searchQueries : [''];
+        for (const q of queriesToTry) {
+          try {
+            $(sel).select2('open');
+            await sleep(220);
+
+            const searchField =
+              s2.$dropdown?.find('input.select2-search__field')?.[0] ||
+              s2.$selection?.find('input.select2-search__field')?.[0] ||
+              s2.$container?.find('input.select2-search__field')?.[0] ||
+              sel.parentElement?.querySelector('input.select2-search__field') ||
+              document.querySelector('.select2-container--open input.select2-search__field');
+
+            if (searchField && q !== '') {
+              searchField.focus();
+              const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+              if (setter) setter.call(searchField, q);
+              else searchField.value = q;
+              searchField.dispatchEvent(new Event('input', { bubbles: true }));
+              searchField.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+              if ($) { try { $(searchField).trigger('input').trigger('keyup'); } catch {} }
+              await sleep(350);
+            }
+
+            await waitSelect2LoadingDone(s2, 3200);
+
+            const resultsRoot = s2.$results?.[0] || document.querySelector('.select2-container--open .select2-results__options');
+            const liList = resultsRoot
+              ? Array.from(resultsRoot.querySelectorAll('.select2-results__option'))
+              : [];
+
+            let bestLi = null;
+            let bestSc = 0;
+            for (const li of liList) {
+              if (li.getAttribute('aria-disabled') === 'true' || li.classList.contains('loading-results') || li.classList.contains('select2-results__message')) {
+                continue;
+              }
+              const liTxt = (li.textContent || '').trim();
+              const nTxt = normAr(liTxt);
+              if (!nTxt || nTxt === normAr('يرجى الاختيار') || nTxt.includes(normAr('لا توجد نتائج')) || nTxt.includes('no results')) {
+                continue;
+              }
+              if (excludePatterns.some((ex) => nTxt === normAr(ex) || nTxt.includes(normAr(ex)))) {
+                continue;
+              }
+              const sc = scoreMatch(liTxt, wantedCandidates);
+              if (sc > bestSc) {
+                bestSc = sc;
+                bestLi = li;
+              }
+            }
+
+            if (bestLi && bestSc >= 60) {
+              if (bestLi.getAttribute('aria-selected') !== 'true') {
+                bestLi.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+                bestLi.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+                bestLi.click();
+                if ($) {
+                  try {
+                    $(bestLi).trigger($.Event('mousedown', { which: 1 })).trigger($.Event('mouseup', { which: 1 }));
+                  } catch {}
+                }
+                await sleep(280);
+              }
+              try { $(sel).select2('close'); } catch {}
+              const hasSelection = Array.from(sel.selectedOptions || []).some(
+                (o) => o.value && !/^all$/i.test(o.value) && normAr(o.textContent) !== normAr('يرجى الاختيار')
+              ) || (excludePatterns.length === 0 && sel.selectedOptions?.length > 0);
+              if (hasSelection) {
+                return { ok: true, via: 'select2_ui', value: sel.value, text: (bestLi.textContent || '').trim() };
+              }
+            }
+          } catch {}
+        }
+        try { $(sel).select2('close'); } catch {}
+      }
+
+      // Step C: Check Bootstrap Multiselect / custom checkbox dropdowns
+      const wrap = sel.closest('.form-group, .col-sm-8, .col-md-8, .col-lg-8, .input-group') || sel.parentElement;
+      const menuCheckboxes = wrap
+        ? Array.from(
+            wrap.querySelectorAll(
+              '.multiselect-container input[type="checkbox"], .multiselect-container input[type="radio"], .ms-drop input[type="checkbox"]'
+            )
+          )
+        : [];
+      if (menuCheckboxes.length > 0) {
+        for (const cb of menuCheckboxes) {
+          if (cb.checked) { try { cb.click(); } catch {} }
+        }
+        await sleep(80);
+        let bestCb = null;
+        let bestCbSc = 0;
+        for (const cb of menuCheckboxes) {
+          const lblTxt = (cb.closest('label')?.textContent || '').trim();
+          if (excludePatterns.some((ex) => normAr(lblTxt).includes(normAr(ex)))) continue;
+          const sc = scoreMatch(lblTxt, wantedCandidates);
+          if (sc > bestCbSc) {
+            bestCbSc = sc;
+            bestCb = cb;
+          }
+        }
+        if (bestCb && bestCbSc >= 60) {
+          if (!bestCb.checked) { try { bestCb.click(); } catch {} }
+          await sleep(150);
+          return { ok: true, via: 'checkbox_ui', value: bestCb.value };
+        }
+      }
+
+      // Step D: Match existing <option> on underlying <select>
+      let bestOpt = null;
+      let bestOptSc = 0;
+      for (const o of sel.options) {
+        const oTxt = (o.textContent || '').trim();
+        if (excludePatterns.some((ex) => normAr(oTxt).includes(normAr(ex)) || normAr(o.value) === normAr(ex))) continue;
+        const sc = scoreMatch(oTxt, wantedCandidates);
+        if (sc > bestOptSc) {
+          bestOptSc = sc;
+          bestOpt = o;
+        }
+      }
+      if (bestOpt && bestOptSc >= 60) {
+        const strVal = String(bestOpt.value);
+        for (const opt of sel.options) opt.selected = String(opt.value) === strVal;
+        if (!sel.multiple) sel.value = strVal;
+        sel.dispatchEvent(new Event('input', { bubbles: true }));
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        if ($) {
+          const $s = $(sel);
+          try { if (typeof $s.multiselect === 'function') { $s.multiselect('deselectAll', false); $s.multiselect('select', strVal, true); } } catch {}
+          try { if (typeof $s.selectpicker === 'function') { $s.selectpicker('deselectAll'); $s.selectpicker('val', sel.multiple ? [strVal] : strVal); $s.selectpicker('refresh'); } } catch {}
+          try { $s.val(sel.multiple ? [strVal] : strVal).trigger('change'); } catch {}
+          if (s2) {
+            try {
+              const dataPayload = { id: strVal, text: bestOpt.textContent.trim(), element: bestOpt, selected: true };
+              if (typeof s2.trigger === 'function') s2.trigger('select', { data: dataPayload });
+              else $s.trigger($.Event('select2:select', { params: { data: dataPayload } }));
+            } catch {}
+          }
+        }
+        return { ok: true, via: 'native_option', value: strVal, text: bestOpt.textContent.trim() };
+      }
+
+      return { ok: false };
+    };
+
+    // STEP 2: Pick Classification ("السيارات") EXCLUSIVELY (unchecking "جميع التصنيفات" / "All"!)
+    const catRes = await selectViaRealWidgetSearch(catSel, {
+      wantedCandidates: [cfg.classification || 'سيارات', 'السيارات', 'سيارات', 'Fleet', 'Vehicles'],
+      searchQueries: ['', 'سيارات'],
+      excludePatterns: ['جميع التصنيفات', 'all'],
+    });
+    if (!catRes.ok) {
+      return { ok: false, error: 'تعذر اختيار تصنيف الأصل (السيارات) داخل قيود.' };
+    }
+    const chosenCatId = Array.from(catSel.selectedOptions || [])[0]?.value || catSel.value || '1';
+
+    // Wait up to 3.5s for Qoyod's classification handler to update Fixed Assets / #classification_info_posting
+    for (let w = 0; w < 14; w += 1) {
       await sleep(250);
       const infoTxt = (document.querySelector('#classification_info_posting')?.textContent || '').trim();
       if (assetSel.options.length > 2 || infoTxt.length > 0) break;
@@ -452,11 +535,11 @@ function qoyodMainWorldFillAndSubmit(cfg) {
             const d = JSON.parse(tr);
             const arr = Array.isArray(d) ? d : d.assets || d.fixed_assets || d.products || d.results || d.items || d.data || [];
             for (const it of Array.isArray(arr) ? arr : []) {
-              if (Array.isArray(it) && it.length >= 2) list.push({ value: String(it[0]), text: String(it[1]) });
+              if (Array.isArray(it) && it.length >= 2) list.push({ value: String(it[0]), text: String(it[1]), raw: { id: String(it[0]), text: String(it[1]) } });
               else if (it && typeof it === 'object') {
                 const v = it.id ?? it.value ?? it.asset_id ?? it.product_id;
                 const t = it.name || it.text || it.name_ar || it.label || '';
-                if (v !== undefined && t) list.push({ value: String(v), text: String(t) });
+                if (v !== undefined && t) list.push({ value: String(v), text: String(t), raw: { ...it, id: String(v), text: String(t) } });
               }
             }
             if (list.length) return list;
@@ -501,54 +584,72 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       return null;
     };
 
-    // STEP 3: Select Fixed Asset (Single Car OR All Assets)
+    // STEP 3: Search & Select Fixed Asset via Real Select2 Search Box (or Batch "جميع الأصول")!
+    let assetPickVia = 'none';
     if (cfg.runMode === 'single') {
       const digits = (String(cfg.assetName || '').match(/\d{3,4}/g) || []).filter((d) => !/^202\d$/.test(d));
+      const firstWord = String(cfg.assetName || '').trim().split(/\s+/)[0] || '';
       const wanted = [cfg.assetName, cfg.assetNameEn, cfg.sku, ...digits].filter(Boolean);
+      const searchQueries = ['', digits[0], firstWord, cfg.assetName, cfg.sku].filter((q, idx, arr) => q !== undefined && arr.indexOf(q) === idx);
 
-      let bestAssetOpt = null;
-      let bestAssetSc = 0;
-      for (const o of assetSel.options) {
-        if (normAr(o.textContent).includes(normAr('جميع الاصول')) || /all/i.test(o.textContent)) continue;
-        const sc = scoreMatch(o.textContent, wanted);
-        if (sc > bestAssetSc) {
-          bestAssetSc = sc;
-          bestAssetOpt = o;
-        }
-      }
+      let assetRes = await selectViaRealWidgetSearch(assetSel, {
+        wantedCandidates: wanted,
+        searchQueries,
+        excludePatterns: ['جميع الاصول', 'جميع الأصول', 'all', 'يرجى الاختيار'],
+      });
+      assetPickVia = assetRes.via || 'none';
 
-      if (!bestAssetOpt || bestAssetSc < 60) {
-        const fetched = await discoverAssetViaFirstPartyAjax(bestCatOpt.value, wanted);
+      if (!assetRes.ok) {
+        const fetched = await discoverAssetViaFirstPartyAjax(chosenCatId, wanted);
         if (fetched) {
-          bestAssetOpt = Array.from(assetSel.options).find((o) => o.value === String(fetched.value));
-          if (!bestAssetOpt) {
-            bestAssetOpt = new Option(fetched.text, String(fetched.value), false, false);
-            assetSel.appendChild(bestAssetOpt);
+          let opt = Array.from(assetSel.options).find((o) => String(o.value) === String(fetched.value));
+          if (!opt) {
+            opt = new Option(fetched.text, String(fetched.value), false, false);
+            assetSel.appendChild(opt);
             rebuildWidgetIfNeeded(assetSel);
             await sleep(120);
           }
+          for (const o of assetSel.options) o.selected = String(o.value) === String(fetched.value);
+          if (!assetSel.multiple) assetSel.value = String(fetched.value);
+          assetSel.dispatchEvent(new Event('change', { bubbles: true }));
+          if ($) {
+            const $a = $(assetSel);
+            const s2a = $a.data('select2');
+            try { $a.val(assetSel.multiple ? [String(fetched.value)] : String(fetched.value)).trigger('change'); } catch {}
+            if (s2a) {
+              const fullData = { ...(fetched.raw || {}), id: String(fetched.value), text: fetched.text, element: opt, selected: true };
+              try {
+                if (typeof s2a.trigger === 'function') s2a.trigger('select', { data: fullData });
+                else $a.trigger($.Event('select2:select', { params: { data: fullData } }));
+              } catch {}
+            }
+          }
+          assetRes = { ok: true, via: 'ajax_inject' };
+          assetPickVia = 'ajax_inject';
         }
       }
 
-      if (!bestAssetOpt) {
+      if (!assetRes.ok) {
         return {
           ok: false,
-          error: `تعذر تحديد السيارة (${cfg.assetName}) داخل قائمة قيود.`,
+          error: `تعذر البحث عن الأصل (${cfg.assetName}) وتحديده داخل قائمة قيود.`,
         };
       }
-      await selectExclusively(assetSel, bestAssetOpt.value, bestAssetOpt.textContent.trim());
-      await sleep(1400);
+      await sleep(1500);
 
+      const selectedVal = Array.from(assetSel.selectedOptions || [])[0]?.value || assetSel.value || '';
       const assetIdsHidden = form.querySelector('input[name="asset_ids"]');
-      if (assetIdsHidden && !assetIdsHidden.value) {
-        assetIdsHidden.value = String(bestAssetOpt.value);
+      if (assetIdsHidden && !assetIdsHidden.value && selectedVal) {
+        assetIdsHidden.value = String(selectedVal);
       }
     } else {
-      const allOpt =
-        Array.from(assetSel.options).find((o) => normAr(o.textContent).includes(normAr('جميع الاصول')) || /^all$/i.test(o.value) || /all/i.test(o.textContent)) ||
-        assetSel.options[0];
-      if (allOpt) await selectExclusively(assetSel, allOpt.value, allOpt.textContent.trim());
-      await sleep(1400);
+      const batchRes = await selectViaRealWidgetSearch(assetSel, {
+        wantedCandidates: ['جميع الأصول', 'جميع الاصول', 'All Assets', 'All', 'الكل'],
+        searchQueries: ['', 'جميع'],
+        excludePatterns: ['يرجى الاختيار'],
+      });
+      assetPickVia = batchRes.via || 'batch';
+      await sleep(1500);
     }
 
     // Helper to set date inputs via Qoyod's own Datepicker API
@@ -579,36 +680,39 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       if ($) { try { $(inp).trigger('input').trigger('change').trigger('changeDate'); } catch {} }
     };
 
-    // Always pre-fill from_date & to_date cleanly
     setDate(fromInp, cfg.fromDate);
-    await sleep(150);
+    await sleep(120);
     setDate(toInp, cfg.toDate);
-    await sleep(200);
+    await sleep(150);
 
-    // STEP 4 & 5: Period Type — prefer Monthly ("شهرى" / depreciation[month]) for full months unless partial mid-month ("يومي")!
-    const preferMonthly = normAr(cfg.periodTypeLabel || 'شهري').includes(normAr('شهري'));
-    const [yrStr, moStr] = String(cfg.fromDate || '2026-09-01').split('-');
-    const yrNum = Number(yrStr);
-    const moNum = Number(moStr);
+    // STEP 4 & 5: Period Type — detect full month directly from dates (`2026-09-01`..`2026-09-30`) OR `periodTypeLabel === 'شهري'`!
+    const [fY, fM, fD] = String(cfg.fromDate || '2026-09-01').split('-').map(Number);
+    const [tY, tM, tD] = String(cfg.toDate || '2026-09-30').split('-').map(Number);
+    const lastDayInFromMonth = fY && fM ? new Date(fY, fM, 0).getDate() : 30;
+    const isFullMonthRange = fD === 1 && tY === fY && tM === fM && tD === lastDayInFromMonth;
+    const preferMonthly = isFullMonthRange || normAr(cfg.periodTypeLabel || '').includes(normAr('شهري'));
+
+    const yrStr = String(fY || '2026');
+    const moStr = String(fM || 9).padStart(2, '0');
+    const moNum = fM || 9;
     const arMonths = ['', 'يناير', 'فبراير', 'مارس', 'ابريل', 'مايو', 'يونيو', 'يوليو', 'اغسطس', 'سبتمبر', 'اكتوبر', 'نوفمبر', 'ديسمبر'];
     const enMonths = ['', 'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
     const enShort = ['', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
     let usedMonthly = false;
     if (preferMonthly) {
-      const monthlyOpt = Array.from(periodSel.options).find(
-        (o) => /month/i.test(o.value) || normAr(o.textContent).includes(normAr('شهري'))
-      );
-      if (monthlyOpt) {
-        await selectExclusively(periodSel, monthlyOpt.value, monthlyOpt.textContent.trim());
+      const mPerRes = await selectViaRealWidgetSearch(periodSel, {
+        wantedCandidates: ['شهرى', 'شهري', 'Monthly', 'monthly'],
+        searchQueries: [''],
+      });
+      if (mPerRes.ok) {
         await sleep(450);
 
         const monthEl = form.querySelector('[name="depreciation[month]"]');
         const yearEl = form.querySelector('select[name*="year"], input[name*="year"]');
         if (yearEl) {
           if (yearEl.tagName === 'SELECT') {
-            const yOpt = Array.from(yearEl.options).find((o) => o.value === yrStr || o.textContent.trim() === yrStr);
-            if (yOpt) await selectExclusively(yearEl, yOpt.value, yrStr);
+            await selectViaRealWidgetSearch(yearEl, { wantedCandidates: [yrStr], searchQueries: ['', yrStr] });
           } else {
             yearEl.value = yrStr;
             yearEl.dispatchEvent(new Event('change', { bubbles: true }));
@@ -628,31 +732,16 @@ function qoyodMainWorldFillAndSubmit(cfg) {
               arMonths[moNum],
               enMonths[moNum],
               enShort[moNum],
+              moStr,
+              String(moNum),
             ];
-            let bestM = null;
-            let bestMSc = 0;
-            for (const o of monthEl.options) {
-              const t = normAr(o.textContent);
-              const v = String(o.value).trim();
-              if (!t && !v) continue;
-              // Skip options explicitly mentioning a DIFFERENT year
-              const otherYr = t.match(/\b(20\d{2})\b/);
-              if (otherYr && otherYr[1] !== yrStr) continue;
-              let sc = scoreMatch(o.textContent, monthCandidates);
-              if (v === `${yrStr}-${moStr}` || v === `${moStr}-${yrStr}` || v === `${yrStr}-${moStr}-01`) sc = 1100;
-              else if (!otherYr && (v === String(moNum) || v === moStr)) sc = Math.max(sc, 750);
-              if (sc > bestMSc) {
-                bestMSc = sc;
-                bestM = o;
-              }
-            }
-            if (bestM && bestMSc >= 60) {
-              await selectExclusively(monthEl, bestM.value, bestM.textContent.trim());
-              usedMonthly = true;
-            }
+            const mPick = await selectViaRealWidgetSearch(monthEl, {
+              wantedCandidates: monthCandidates,
+              searchQueries: ['', arMonths[moNum], `${yrStr}-${moStr}`, enShort[moNum]],
+            });
+            if (mPick.ok) usedMonthly = true;
           } else {
-            // <input name="depreciation[month]"> (e.g. Bootstrap Datepicker month mode or type="month")
-            const jsMonthDate = new Date(yrNum, moNum - 1, 1);
+            const jsMonthDate = new Date(fY, moNum - 1, 1);
             if ($) {
               const $m = $(monthEl);
               try {
@@ -685,10 +774,10 @@ function qoyodMainWorldFillAndSubmit(cfg) {
     }
 
     if (!usedMonthly) {
-      const dailyOpt = Array.from(periodSel.options).find(
-        (o) => /daily/i.test(o.value) || normAr(o.textContent).includes(normAr('يومي'))
-      );
-      if (dailyOpt) await selectExclusively(periodSel, dailyOpt.value, dailyOpt.textContent.trim());
+      await selectViaRealWidgetSearch(periodSel, {
+        wantedCandidates: ['يومى', 'يومي', 'Daily', 'daily'],
+        searchQueries: [''],
+      });
       await sleep(250);
       setDate(fromInp, cfg.fromDate);
       setDate(toInp, cfg.toDate);
@@ -702,11 +791,19 @@ function qoyodMainWorldFillAndSubmit(cfg) {
     const visibleInvalidEls = Array.from(form.querySelectorAll(':invalid'))
       .filter((e) => isVis(e))
       .map((e) => e.name || e.id || e.tagName);
+    const assetWidgetText = (
+      ($ && $(assetSel).data('select2')?.$container?.[0]?.textContent) ||
+      assetSel.nextElementSibling?.textContent ||
+      ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 50);
 
     const snapshotBeforeSave = {
       formVis: isVis(form),
       catVal: selectedCats || catSel.value,
-      assetVal: selectedAssets || assetSel.value,
+      assetVal: `${selectedAssets || assetSel.value}(${assetPickVia}:${assetWidgetText})`,
       assetOpts: assetSel.options.length,
       periodVal: `${periodSel.value}(m=${monthField?.value || ''})`,
       fromVal: fromInp.value,
@@ -719,7 +816,6 @@ function qoyodMainWorldFillAndSubmit(cfg) {
     };
 
     // STEP 6: Click Qoyod's REAL "#product_submit" ("حفظ") button natively!
-    // (Do NOT call form.requestSubmit() because hidden inactive period fields like depreciation[week] carry HTML5 `required`!)
     saveBtn.disabled = false;
     try {
       saveBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
