@@ -7,7 +7,7 @@
 // - Resolves Asset IDs & submits DE form 100% first-party inside Qoyod's MAIN world, then auto-closes the window.
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
-const EXT_VERSION = '1.7.5';
+const EXT_VERSION = '1.7.6';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -473,9 +473,111 @@ function qoyodMainWorldFillAndSubmit(cfg) {
     // Wait up to 3.5s for Qoyod's classification handler to update Fixed Assets / #classification_info_posting
     for (let w = 0; w < 14; w += 1) {
       await sleep(250);
+      const freshAsset = form.querySelector('select[name="depreciation[fixed_assets][]"]');
       const infoTxt = (document.querySelector('#classification_info_posting')?.textContent || '').trim();
-      if (assetSel.options.length > 2 || infoTxt.length > 0) break;
+      if ((freshAsset && freshAsset.options.length > 2) || infoTxt.length > 0) break;
     }
+
+    // Re-query assetSel in case Qoyod's classification AJAX replaced the <select> DOM node!
+    const liveAssetSel = form.querySelector('select[name="depreciation[fixed_assets][]"]') || assetSel;
+
+    // Universal visible dropdown widget clicker (works for ANY JS dropdown: multipleSelect, SumoSelect, fSelect, Bootstrap-Select, Bootstrap Multiselect, Chosen, Selectize, custom divs!)
+    const clickVisibleDropdownBoxAndPick = async (sel, wantedList, searchTokens = [], targetVal = '') => {
+      const row = sel.closest('.form-group, .row, .col-sm-8, .col-md-8, .col-lg-8, .input-group') || sel.parentElement;
+      if (!row) return false;
+
+      // Find the visible clickable trigger box next to `sel` (e.g. button/div showing "يرجى الاختيار" or sibling widget)
+      const sibling = sel.nextElementSibling;
+      const triggerEl =
+        (sibling && isVis(sibling) && (sibling.querySelector('button, .ms-choice, .fs-label-wrap, .CaptionCont, .selectize-input, .select2-selection, .chosen-single, .chosen-choices') || sibling)) ||
+        Array.from(row.querySelectorAll('button, .ms-choice, .fs-label-wrap, .CaptionCont, .selectize-input, .select2-selection, [role="combobox"], [data-toggle="dropdown"], [data-bs-toggle="dropdown"]')).find(
+          (e) => isVis(e) && !e.closest('label')
+        );
+
+      if (!triggerEl) return false;
+
+      try {
+        triggerEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        triggerEl.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        triggerEl.click();
+      } catch {}
+      await sleep(350);
+
+      // Look for any visible search input inside the opened dropdown (row OR body-attached portal)
+      const searchInp =
+        Array.from(row.querySelectorAll('input[type="text"], input[type="search"], .ms-search input, .fs-search input, .bs-searchbox input, .search-txt')).find(isVis) ||
+        Array.from(document.querySelectorAll('.dropdown-menu.show input, .dropdown-menu.open input, .ms-drop input[type="text"], .fs-dropdown:not(.hidden) input, .select2-container--open input.select2-search__field')).find(isVis);
+
+      const tokensToTry = searchTokens.length ? ['', ...searchTokens] : [''];
+      for (const tok of tokensToTry) {
+        if (searchInp && tok) {
+          searchInp.focus();
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+          if (setter) setter.call(searchInp, tok);
+          else searchInp.value = tok;
+          searchInp.dispatchEvent(new Event('input', { bubbles: true }));
+          searchInp.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+          if ($) { try { $(searchInp).trigger('input').trigger('keyup'); } catch {} }
+          await sleep(550);
+        }
+
+        const itemSelectors = [
+          '.ms-drop li',
+          '.fs-option',
+          '.optWrapper li.opt',
+          '.multiselect-container li',
+          '.dropdown-menu li',
+          '.dropdown-menu a',
+          '.selectize-dropdown-content .option',
+          '.select2-results__option',
+          '.chosen-results li',
+          '[role="option"]',
+        ].join(', ');
+
+        const candidates = Array.from(row.querySelectorAll(itemSelectors))
+          .concat(Array.from(document.querySelectorAll(itemSelectors)))
+          .filter((el, idx, arr) => arr.indexOf(el) === idx && isVis(el));
+
+        let bestItem = null;
+        let bestSc = 0;
+        for (const el of candidates) {
+          const t = (el.textContent || '').trim();
+          const nt = normAr(t);
+          if (!nt || nt === normAr('يرجى الاختيار') || nt.includes(normAr('جميع الاصول')) || nt.includes(normAr('جميع التصنيفات')) || nt.includes(normAr('لا توجد'))) continue;
+          const inp = el.querySelector?.('input[type="checkbox"], input[type="radio"]');
+          let sc = scoreMatch(t, wantedList);
+          if (targetVal && inp && String(inp.value) === String(targetVal)) sc = Math.max(sc, 1100);
+          if (targetVal && el.getAttribute?.('data-value') === String(targetVal)) sc = Math.max(sc, 1100);
+          if (sc > bestSc) {
+            bestSc = sc;
+            bestItem = el;
+          }
+        }
+
+        if (bestItem && bestSc >= 60) {
+          const cb = bestItem.querySelector?.('input[type="checkbox"], input[type="radio"]');
+          const clickTarget = cb || bestItem.querySelector?.('label, a') || bestItem;
+          try {
+            clickTarget.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+            clickTarget.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+            clickTarget.click();
+          } catch {}
+          if ($) {
+            try { $(clickTarget).trigger($.Event('mouseup', { which: 1 })).trigger('click'); } catch {}
+          }
+          await sleep(300);
+          // Close dropdown
+          try { document.body.click(); } catch {}
+          await sleep(150);
+          const afterTxt = normAr(triggerEl.textContent || '');
+          if (afterTxt && !afterTxt.includes(normAr('يرجى الاختيار'))) {
+            return true;
+          }
+        }
+      }
+      try { document.body.click(); } catch {}
+      return false;
+    };
 
     // Helper: First-party AJAX lookup of assets right inside Qoyod's origin if Select2 uses remote AJAX!
     const discoverAssetViaFirstPartyAjax = async (catId, wantedCandidates) => {
@@ -584,7 +686,7 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       return null;
     };
 
-    // STEP 3: Search & Select Fixed Asset via Real Select2 Search Box (or Batch "جميع الأصول")!
+    // STEP 3: Search & Select Fixed Asset via Universal Dropdown Box + Select2 + Plugin APIs (or Batch "جميع الأصول")!
     let assetPickVia = 'none';
     if (cfg.runMode === 'single') {
       const digits = (String(cfg.assetName || '').match(/\d{3,4}/g) || []).filter((d) => !/^202\d$/.test(d));
@@ -592,28 +694,48 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       const wanted = [cfg.assetName, cfg.assetNameEn, cfg.sku, ...digits].filter(Boolean);
       const searchQueries = ['', digits[0], firstWord, cfg.assetName, cfg.sku].filter((q, idx, arr) => q !== undefined && arr.indexOf(q) === idx);
 
-      let assetRes = await selectViaRealWidgetSearch(assetSel, {
-        wantedCandidates: wanted,
-        searchQueries,
-        excludePatterns: ['جميع الاصول', 'جميع الأصول', 'all', 'يرجى الاختيار'],
-      });
+      // 1) Try real visible dropdown box click & search FIRST (matches how a human searches in Qoyod!)
+      const clickedVis = await clickVisibleDropdownBoxAndPick(liveAssetSel, wanted, [digits[0], firstWord, cfg.assetName].filter(Boolean));
+      let assetRes = clickedVis ? { ok: true, via: 'visible_dropdown_click' } : { ok: false };
       assetPickVia = assetRes.via || 'none';
 
+      // 2) Try Select2 / checkbox / native option matcher
+      if (!assetRes.ok) {
+        assetRes = await selectViaRealWidgetSearch(liveAssetSel, {
+          wantedCandidates: wanted,
+          searchQueries,
+          excludePatterns: ['جميع الاصول', 'جميع الأصول', 'all', 'يرجى الاختيار'],
+        });
+        assetPickVia = assetRes.via || 'none';
+      }
+
+      // 3) Fallback: First-party AJAX fetch + full plugin sync (multipleSelect, SumoSelect, fSelect, selectize, multiselect, selectpicker, select2, chosen) + visible click!
       if (!assetRes.ok) {
         const fetched = await discoverAssetViaFirstPartyAjax(chosenCatId, wanted);
         if (fetched) {
           const strVal = String(fetched.value);
-          let opt = Array.from(assetSel.options).find((o) => String(o.value) === strVal);
+          let opt = Array.from(liveAssetSel.options).find((o) => String(o.value) === strVal);
           if (!opt) {
             opt = new Option(fetched.text, strVal, true, true);
-            assetSel.appendChild(opt);
+            liveAssetSel.appendChild(opt);
           }
-          // Select exclusively FIRST, THEN rebuild & refresh Bootstrap Multiselect / Bootstrap-Select / Chosen / Select2!
-          for (const o of assetSel.options) o.selected = String(o.value) === strVal;
-          if (!assetSel.multiple) assetSel.value = strVal;
+          for (const o of liveAssetSel.options) o.selected = String(o.value) === strVal;
+          if (!liveAssetSel.multiple) liveAssetSel.value = strVal;
+
+          // Sync ALL known dropdown plugin instances
+          try { if (liveAssetSel.sumo) { liveAssetSel.sumo.reload(); liveAssetSel.sumo.unSelectAll(); liveAssetSel.sumo.selectItem(strVal); } } catch {}
+          try { if (liveAssetSel.selectize) { liveAssetSel.selectize.addOption({ value: strVal, text: fetched.text }); liveAssetSel.selectize.setValue(strVal); } } catch {}
+          try { if (liveAssetSel.tomselect) { liveAssetSel.tomselect.addOption({ value: strVal, text: fetched.text }); liveAssetSel.tomselect.setValue(strVal); } } catch {}
 
           if ($) {
-            const $a = $(assetSel);
+            const $a = $(liveAssetSel);
+            if (typeof $a.multipleSelect === 'function') {
+              try { $a.multipleSelect('refresh'); } catch {}
+              try { $a.multipleSelect('setSelects', [strVal]); } catch {}
+            }
+            if (typeof $a.fSelect === 'function') {
+              try { $a.fSelect('reload'); } catch {}
+            }
             if (typeof $a.multiselect === 'function') {
               try { $a.multiselect('rebuild'); } catch {}
               try { $a.multiselect('deselectAll', false); } catch {}
@@ -622,14 +744,14 @@ function qoyodMainWorldFillAndSubmit(cfg) {
             }
             if (typeof $a.selectpicker === 'function') {
               try { $a.selectpicker('refresh'); } catch {}
-              try { $a.selectpicker('val', assetSel.multiple ? [strVal] : strVal); } catch {}
+              try { $a.selectpicker('val', liveAssetSel.multiple ? [strVal] : strVal); } catch {}
               try { $a.selectpicker('render'); } catch {}
               try { $a.trigger('changed.bs.select'); } catch {}
             }
             if ($a.data('chosen')) {
               try { $a.trigger('chosen:updated'); } catch {}
             }
-            try { $a.val(assetSel.multiple ? [strVal] : strVal).trigger('change'); } catch {}
+            try { $a.val(liveAssetSel.multiple ? [strVal] : strVal).trigger('change'); } catch {}
             const s2a = $a.data('select2');
             if (s2a) {
               const fullData = { ...(fetched.raw || {}), id: strVal, text: fetched.text, element: opt, selected: true };
@@ -639,35 +761,15 @@ function qoyodMainWorldFillAndSubmit(cfg) {
               } catch {}
             }
           }
-          assetSel.dispatchEvent(new Event('input', { bubbles: true }));
-          assetSel.dispatchEvent(new Event('change', { bubbles: true }));
+          liveAssetSel.dispatchEvent(new Event('input', { bubbles: true }));
+          liveAssetSel.dispatchEvent(new Event('change', { bubbles: true }));
 
-          // If a custom dropdown menu / button still displays "يرجى الاختيار", open it and click the real matching item!
-          await sleep(180);
-          const assetWrap = assetSel.closest('.form-group, .col-sm-8, .col-md-8, .col-lg-8, .input-group') || assetSel.parentElement;
-          const toggleBtn = assetWrap?.querySelector('button.dropdown-toggle, button.multiselect, .btn.dropdown-toggle, .select2-selection');
-          if (toggleBtn && normAr(toggleBtn.textContent).includes(normAr('يرجى الاختيار'))) {
-            try { toggleBtn.click(); } catch {}
-            await sleep(250);
-            const menuItems = Array.from(
-              (assetWrap || document).querySelectorAll('.dropdown-menu li, .dropdown-menu a, .multiselect-container li, .multiselect-container label')
-            );
-            const matchItem =
-              menuItems.find((el) => {
-                const inp = el.querySelector?.('input');
-                return inp && String(inp.value) === strVal;
-              }) ||
-              menuItems.find((el) => scoreMatch(el.textContent, wanted) >= 60);
-            if (matchItem) {
-              const cb = matchItem.querySelector?.('input[type="checkbox"], input[type="radio"]');
-              try { (cb || matchItem).click(); } catch {}
-              await sleep(200);
-            }
-            try { toggleBtn.click(); } catch {}
-          }
+          // Verify visible widget box updated; if still "يرجى الاختيار", click it and pick by value/text!
+          await sleep(200);
+          await clickVisibleDropdownBoxAndPick(liveAssetSel, wanted, [digits[0], firstWord].filter(Boolean), strVal);
 
-          assetRes = { ok: true, via: 'ajax_widget_sync' };
-          assetPickVia = 'ajax_widget_sync';
+          assetRes = { ok: true, via: 'ajax_full_sync' };
+          assetPickVia = 'ajax_full_sync';
         }
       }
 
@@ -677,21 +779,21 @@ function qoyodMainWorldFillAndSubmit(cfg) {
           error: `تعذر البحث عن الأصل (${cfg.assetName}) وتحديده داخل قائمة قيود.`,
         };
       }
-      await sleep(1500);
+      await sleep(1400);
 
-      const selectedVal = Array.from(assetSel.selectedOptions || [])[0]?.value || assetSel.value || '';
+      const selectedVal = Array.from(liveAssetSel.selectedOptions || [])[0]?.value || liveAssetSel.value || '';
       const assetIdsHidden = form.querySelector('input[name="asset_ids"]');
       if (assetIdsHidden && !assetIdsHidden.value && selectedVal) {
         assetIdsHidden.value = String(selectedVal);
       }
     } else {
-      const batchRes = await selectViaRealWidgetSearch(assetSel, {
+      const batchRes = await selectViaRealWidgetSearch(liveAssetSel, {
         wantedCandidates: ['جميع الأصول', 'جميع الاصول', 'All Assets', 'All', 'الكل'],
         searchQueries: ['', 'جميع'],
         excludePatterns: ['يرجى الاختيار'],
       });
       assetPickVia = batchRes.via || 'batch';
-      await sleep(1500);
+      await sleep(1400);
     }
 
     // Helper to set date inputs via Qoyod's own Datepicker API
@@ -837,7 +939,9 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       .trim()
       .slice(0, 50);
 
-    const assetWrapDiag = (assetSel.closest('.form-group, .col-sm-8, .col-md-8') || assetSel.parentElement)?.innerHTML?.replace(/\s+/g, ' ').slice(0, 180) || '';
+    const assetPlugins = $ ? Object.keys($.data(liveAssetSel) || {}).join(',') : 'no_jq';
+    const assetSibCls = liveAssetSel.nextElementSibling?.className || '';
+    const assetWrapDiag = `plugins=[${assetPlugins}] sib=[${assetSibCls}] html=${((liveAssetSel.closest('.form-group, .col-sm-8, .col-md-8') || liveAssetSel.parentElement)?.innerHTML || '').replace(/\s+/g, ' ').slice(0, 140)}`;
     const snapshotBeforeSave = {
       formVis: isVis(form),
       catVal: selectedCats || catSel.value,
