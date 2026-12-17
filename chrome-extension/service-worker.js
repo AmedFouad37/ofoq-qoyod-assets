@@ -7,7 +7,7 @@
 // - Resolves Asset IDs & submits DE form 100% first-party inside Qoyod's MAIN world, then auto-closes the window.
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
-const EXT_VERSION = '1.7.6';
+const EXT_VERSION = '1.7.7';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -556,14 +556,21 @@ function qoyodMainWorldFillAndSubmit(cfg) {
 
         if (bestItem && bestSc >= 60) {
           const cb = bestItem.querySelector?.('input[type="checkbox"], input[type="radio"]');
-          const clickTarget = cb || bestItem.querySelector?.('label, a') || bestItem;
-          try {
-            clickTarget.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-            clickTarget.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-            clickTarget.click();
-          } catch {}
-          if ($) {
-            try { $(clickTarget).trigger($.Event('mouseup', { which: 1 })).trigger('click'); } catch {}
+          if (cb) {
+            // For checkboxes/radios, click ONCE only so we never toggle checked -> unchecked!
+            if (!cb.checked) {
+              try { cb.click(); } catch {}
+            }
+          } else {
+            const clickTarget = bestItem.querySelector?.('label, a') || bestItem;
+            try {
+              clickTarget.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+              clickTarget.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+              clickTarget.click();
+            } catch {}
+            if ($) {
+              try { $(clickTarget).trigger($.Event('mouseup', { which: 1 })); } catch {}
+            }
           }
           await sleep(300);
           // Close dropdown
@@ -912,7 +919,7 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       }
     }
 
-    if (!usedMonthly) {
+    if (!preferMonthly && !usedMonthly) {
       await selectViaRealWidgetSearch(periodSel, {
         wantedCandidates: ['يومى', 'يومي', 'Daily', 'daily'],
         searchQueries: [''],

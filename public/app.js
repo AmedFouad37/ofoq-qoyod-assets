@@ -1802,7 +1802,7 @@ function bindEvents() {
           assetNameEn: plan.runMode === 'single' ? firstLine.assetNameEn || '' : '',
           sku: plan.runMode === 'single' ? firstLine.sku || '' : '',
           productId: plan.runMode === 'single' ? firstLine.qoyodProductId || null : null,
-          periodTypeLabel: guide.periodTypeLabel || 'يومي',
+          periodTypeLabel: guide.periodTypeLabel || 'شهري',
           fromDate: guide.fromDate || plan.period.fromDate,
           toDate: guide.toDate || plan.period.toDate,
           expectedAmount: plan.totalAmount,
