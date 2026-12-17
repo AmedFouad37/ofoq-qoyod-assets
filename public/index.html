@@ -569,7 +569,24 @@
         <div id="ext-install-hint" class="alert-box alert-warning" style="font-size:12.5px;margin-bottom:10px">
           <strong>⚠️ إضافة Chrome غير متصلة بهذه النافذة بعد:</strong>
           إذا كنت قد ثبّتَّ الإضافة بالفعل، اضغط زر <strong>تحديث (↻)</strong> على الإضافة في <code>chrome://extensions</code> ثم أعد تحميل هذه الصفحة (<code>F5</code>) في نفس متصفح Chrome.
-          (<a href="/download/ofoq-qoyod-extension.zip" download="ofoq-qoyod-extension.zip" style="color:#0f2942;font-weight:800">تحميل آخر نسخة v1.5.0 ZIP</a>)
+          (<a href="/download/ofoq-qoyod-extension.zip" download="ofoq-qoyod-extension.zip" style="color:#0f2942;font-weight:800">تحميل آخر نسخة v1.7.0 ZIP</a>)
+        </div>
+
+        <!-- One-time local Qoyod Auto-Login box (stored strictly in Chrome Extension local storage, never sent to server) -->
+        <div id="ext-saved-auth-bar" style="display:flex;align-items:center;justify-content:space-between;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;color:#14532d" hidden>
+          <span id="ext-saved-auth-text">🔐 الدخول التلقائي الدائم لقيود مفعّل</span>
+          <button type="button" id="btn-toggle-auth-form" class="btn-secondary btn-sm">تعديل</button>
+        </div>
+
+        <div id="ext-auth-form-box" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;margin-bottom:10px" hidden>
+          <div style="font-size:12.3px;font-weight:700;color:#0f2942;margin-bottom:6px">
+            🔐 احفظ دخول قيود مرة واحدة فقط (يُحفظ محلياً في متصفحك ليعمل الترحيل دائماً بدون فتح قيود):
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center">
+            <input type="email" id="ext-qoyod-email" dir="ltr" class="input-ltr" placeholder="بريد قيود الإلكتروني" style="padding:7px 10px;font-size:12.5px">
+            <input type="password" id="ext-qoyod-pass" dir="ltr" class="input-ltr" placeholder="كلمة مرور قيود" style="padding:7px 10px;font-size:12.5px">
+            <button type="button" id="btn-save-ext-auth" class="btn-primary btn-sm" style="white-space:nowrap;padding:8px 12px">💾 حفظ دائم</button>
+          </div>
         </div>
 
         <button type="button" id="btn-run-ext-auto" class="btn-gold btn-lg" style="margin-bottom:10px">
@@ -689,6 +706,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="/app.js?v=1.6.4"></script>
+  <script type="module" src="/app.js?v=1.6.5"></script>
 </body>
 </html>

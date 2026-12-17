@@ -1,5 +1,5 @@
 // Bridge injected into Ofoq Fixed Assets Web App (https://ofoq-qoyod-assets.vercel.app & localhost:3001)
-// Allows the web app to detect the installed extension and trigger native Qoyod DE autofill/save
+// Connects the web app to the local Chrome Extension (v1.7.0)
 
 (async function initOfoqBridge() {
   async function announceReady() {
@@ -8,15 +8,16 @@
       window.postMessage(
         {
           type: 'OFOQ_EXT_READY',
-          version: cfg?.version || '1.0.0',
+          version: cfg?.version || '1.7.0',
           qoyodDeUrl: cfg?.qoyodDeUrl || 'https://app.qoyod.com/tenant/depreciations/new',
+          hasSavedAuth: Boolean(cfg?.hasSavedAuth),
+          savedEmail: cfg?.savedEmail || '',
         },
         window.location.origin
       );
     } catch {}
   }
 
-  // Announce immediately and respond to pings from the web app
   announceReady();
   setTimeout(announceReady, 800);
 
@@ -27,6 +28,24 @@
 
     if (data.type === 'OFOQ_APP_PING') {
       await announceReady();
+      return;
+    }
+
+    if (data.type === 'OFOQ_APP_SAVE_QOYOD_AUTH') {
+      try {
+        const res = await chrome.runtime.sendMessage({
+          type: 'OFOQ_SAVE_QOYOD_AUTH',
+          email: data.email || '',
+          password: data.password || '',
+        });
+        window.postMessage({ type: 'OFOQ_EXT_AUTH_SAVED', ...res }, window.location.origin);
+        await announceReady();
+      } catch (err) {
+        window.postMessage(
+          { type: 'OFOQ_EXT_AUTH_SAVED', ok: false, error: err?.message || 'تعذر حفظ البيانات في الإضافة.' },
+          window.location.origin
+        );
+      }
       return;
     }
 

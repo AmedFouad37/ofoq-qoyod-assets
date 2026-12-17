@@ -7,7 +7,7 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      width: 330px;
+      width: 340px;
       font-family: 'Segoe UI', Tahoma, sans-serif;
       background: #f3f6fa;
       color: #0f2942;
@@ -24,25 +24,32 @@
     .head img { width: 40px; height: 40px; border-radius: 10px; }
     .head h1 { margin: 0; font-size: 14.5px; }
     .head p { margin: 2px 0 0; font-size: 11.5px; color: #667b90; }
-    label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 4px; color: #3d5268; }
+    .sec-box {
+      background: #fff;
+      border: 1px solid #d5dfec;
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    label { display: block; font-size: 11.8px; font-weight: 700; margin-bottom: 4px; color: #3d5268; }
     input {
       width: 100%;
-      padding: 8px 10px;
+      padding: 7px 10px;
       border: 1.5px solid #c2cedc;
       border-radius: 8px;
       font-size: 12px;
       direction: ltr;
-      margin-bottom: 8px;
+      margin-bottom: 7px;
     }
     .btn {
       width: 100%;
-      padding: 9px 12px;
+      padding: 8px 12px;
       border-radius: 9px;
       border: none;
       font-weight: 700;
-      font-size: 13px;
+      font-size: 12.5px;
       cursor: pointer;
-      margin-bottom: 7px;
+      margin-bottom: 6px;
       font-family: inherit;
     }
     .btn-primary { background: #0f2942; color: #fff; }
@@ -63,15 +70,20 @@
   <div class="head">
     <img src="../icons/icon-48.png" alt="أفق البناء">
     <div>
-      <h1>أفق البناء — جسر إهلاك قيود</h1>
-      <p>ترحيل تلقائي لشاشة «إهلاك جديد» (DE)</p>
+      <h1>أفق البناء — جسر إهلاك قيود v1.7.0</h1>
+      <p>ترحيل ودخول تلقائي صامت بدون فتح قيود</p>
     </div>
   </div>
 
-  <label for="de-url">رابط شاشة «إهلاك جديد» في قيود:</label>
-  <input type="url" id="de-url" placeholder="https://www.qoyod.com/tenant/depreciations/new">
+  <div class="sec-box">
+    <label>🔐 الدخول التلقائي الدائم لقيود (يُحفظ محلياً فقط):</label>
+    <input type="email" id="q-email" placeholder="البريد الإلكتروني في قيود">
+    <input type="password" id="q-pass" placeholder="كلمة المرور في قيود">
+    <button type="button" id="btn-save-auth" class="btn btn-gold">💾 حفظ بيانات الدخول التلقائي</button>
+  </div>
 
-  <button type="button" id="btn-use-current" class="btn btn-gold">📌 اعتماد رابط تبويب قيود المفتوح الآن</button>
+  <label for="de-url">رابط شاشة «إهلاك جديد» في قيود:</label>
+  <input type="url" id="de-url" placeholder="https://app.qoyod.com/tenant/depreciations/new">
   <button type="button" id="btn-save-url" class="btn btn-sec">حفظ الرابط</button>
   <button type="button" id="btn-open-app" class="btn btn-primary">🌐 فتح تطبيق أفق البناء</button>
 

@@ -849,6 +849,18 @@ async function openConfirmModalForPayload(payload) {
     $('qoyod-verify-feedback').hidden = true;
     $('ext-auto-panel').hidden = !state.extensionReady;
     if ($('ext-install-hint')) $('ext-install-hint').hidden = state.extensionReady;
+    if ($('ext-saved-auth-bar') && $('ext-auth-form-box')) {
+      if (!state.extensionReady) {
+        $('ext-saved-auth-bar').hidden = true;
+        $('ext-auth-form-box').hidden = true;
+      } else if (state.hasSavedQoyodAuth) {
+        $('ext-saved-auth-bar').hidden = false;
+        $('ext-auth-form-box').hidden = true;
+      } else {
+        $('ext-saved-auth-bar').hidden = true;
+        $('ext-auth-form-box').hidden = false;
+      }
+    }
 
     const autoBtn = $('btn-run-ext-auto');
     autoBtn.textContent = isSingle
@@ -956,38 +968,53 @@ async function executeDirectPostToQoyod() {
   }
 }
 
-async function executePendingDepreciationRun() {
+async function executePendingDepreciationRun(fromAutoExt = false) {
   const plan = state.pendingConfirmPlan;
   if (!plan) return;
   const btn = $('btn-confirm-post-qoyod');
   const fb = $('qoyod-verify-feedback');
   btn.disabled = true;
   btn.textContent = 'جاري التحقق من أرصدة قيود...';
-  fb.hidden = true;
+  if (!fromAutoExt) fb.hidden = true;
 
+  const maxPasses = fromAutoExt ? 4 : 1;
   try {
-    const res = await apiFetch('/api/depreciation/verify-qoyod', {
-      method: 'POST',
-      body: JSON.stringify({
-        mode: plan.runMode,
-        calcMethod: plan.calcMethod,
-        periodKey: plan.period.periodKey,
-        periodLabel: plan.period.periodLabel,
-        fromDate: plan.period.fromDate,
-        toDate: plan.period.toDate,
-        entryDate: plan.period.entryDate,
-        expectedAmount: plan.totalAmount,
-        qoyodReference: $('qoyod-de-ref').value.trim(),
-        beforeBalances: plan.qoyodFormGuide?.currentAccumulatedBalances || [],
-        lines: plan.lines,
-        debitAmounts: plan.debitAmounts,
-        creditAmounts: plan.creditAmounts,
-        createdBy: state.session?.name || '',
-        createdByPhone: state.session?.phone || '',
-      }),
-    });
+    let res = null;
+    for (let pass = 0; pass < maxPasses; pass += 1) {
+      if (pass > 0) {
+        if (fb) {
+          fb.className = 'alert-box alert-success';
+          fb.textContent = `⏳ جاري تأكيد تحديث رصيد مجمع الإهلاك من قيود (${pass + 1}/${maxPasses})...`;
+          fb.hidden = false;
+        }
+        await new Promise((r) => setTimeout(r, 2500));
+      }
 
-    if (res.snapshot) {
+      res = await apiFetch('/api/depreciation/verify-qoyod', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: plan.runMode,
+          calcMethod: plan.calcMethod,
+          periodKey: plan.period.periodKey,
+          periodLabel: plan.period.periodLabel,
+          fromDate: plan.period.fromDate,
+          toDate: plan.period.toDate,
+          entryDate: plan.period.entryDate,
+          expectedAmount: plan.totalAmount,
+          qoyodReference: $('qoyod-de-ref').value.trim(),
+          beforeBalances: plan.qoyodFormGuide?.currentAccumulatedBalances || [],
+          lines: plan.lines,
+          debitAmounts: plan.debitAmounts,
+          creditAmounts: plan.creditAmounts,
+          createdBy: state.session?.name || '',
+          createdByPhone: state.session?.phone || '',
+        }),
+      });
+
+      if (res.detected) break;
+    }
+
+    if (res?.snapshot) {
       state.snapshot = res.snapshot;
       renderSpotlight();
       renderKpis();
@@ -996,9 +1023,9 @@ async function executePendingDepreciationRun() {
       renderRunsHistory();
     }
 
-    if (!res.detected) {
+    if (!res?.detected) {
       fb.className = 'alert-box alert-warning';
-      fb.textContent = res.message;
+      fb.textContent = res?.message || 'لم يُرصد تغيير جديد في رصيد مجمع الإهلاك بعد.';
       fb.hidden = false;
       return;
     }
@@ -1778,6 +1805,25 @@ function bindEvents() {
     }, 2500);
   });
 
+  if ($('btn-toggle-auth-form')) {
+    $('btn-toggle-auth-form').addEventListener('click', () => {
+      const box = $('ext-auth-form-box');
+      if (box) box.hidden = !box.hidden;
+    });
+  }
+
+  if ($('btn-save-ext-auth')) {
+    $('btn-save-ext-auth').addEventListener('click', () => {
+      const email = $('ext-qoyod-email')?.value.trim() || '';
+      const password = $('ext-qoyod-pass')?.value || '';
+      if (!email || !password) {
+        showToast('أدخل البريد الإلكتروني وكلمة المرور في قيود لحفظ الدخول التلقائي.');
+        return;
+      }
+      window.postMessage({ type: 'OFOQ_APP_SAVE_QOYOD_AUTH', email, password }, window.location.origin);
+    });
+  }
+
   // Listen to Chrome Extension Bridge messages
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
@@ -1787,6 +1833,8 @@ function bindEvents() {
     if (data.type === 'OFOQ_EXT_READY') {
       state.extensionReady = true;
       state.extensionVersion = data.version || '';
+      state.hasSavedQoyodAuth = Boolean(data.hasSavedAuth);
+      state.savedQoyodEmail = data.savedEmail || '';
       if (data.qoyodDeUrl) state.extensionDeUrl = data.qoyodDeUrl;
       if ($('ext-status-badge')) {
         $('ext-status-badge').textContent = `جسر DE v${data.version || '1'}`;
@@ -1797,6 +1845,27 @@ function bindEvents() {
         $('ext-auto-panel').innerHTML = `<strong>🟢 إضافة الترحيل الأوتوماتيك في قيود (DE) متصلة وجاهزة! (الإصدار v${escapeHtml(data.version || '1')})</strong>`;
       }
       if ($('ext-install-hint')) $('ext-install-hint').hidden = true;
+      if ($('ext-saved-auth-bar') && $('ext-auth-form-box')) {
+        if (data.hasSavedAuth) {
+          $('ext-saved-auth-bar').hidden = false;
+          $('ext-saved-auth-text').textContent = `🔐 الدخول التلقائي الدائم لقيود مفعّل (${data.savedEmail})`;
+          $('ext-auth-form-box').hidden = true;
+          if ($('ext-qoyod-email')) $('ext-qoyod-email').value = data.savedEmail || '';
+        } else {
+          $('ext-saved-auth-bar').hidden = true;
+          $('ext-auth-form-box').hidden = false;
+        }
+      }
+      return;
+    }
+
+    if (data.type === 'OFOQ_EXT_AUTH_SAVED') {
+      if (data.ok) {
+        if ($('ext-qoyod-pass')) $('ext-qoyod-pass').value = '';
+        showToast('تم حفظ بيانات دخول قيود محلياً في المتصفح للدخول التلقائي الدائم ✓', 4000);
+      } else {
+        showToast(data.error || 'تعذر حفظ بيانات الدخول التلقائي.');
+      }
       return;
     }
 
@@ -1839,9 +1908,9 @@ function bindEvents() {
         }
         showToast(r.message || 'تم الحفظ في قيود! جاري مزامنة الأرصدة...', 4500);
         setTimeout(() => {
-          if (state.pendingConfirmPlan) executePendingDepreciationRun();
+          if (state.pendingConfirmPlan) executePendingDepreciationRun(true);
           else loadFixedAssets(true);
-        }, 1800);
+        }, 2000);
       } else if (fb && !r.cancelled) {
         fb.className = 'alert-box alert-warning';
         fb.textContent = r.message || 'تعذر إكمال الترحيل التلقائي.';
