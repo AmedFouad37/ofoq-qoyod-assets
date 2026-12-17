@@ -773,11 +773,19 @@ function renderDepreciationPreview(plan) {
       </tr>`;
 
     const g = plan.qoyodFormGuide || {};
+    const isMonthlyGuide = (g.periodTypeLabel || 'شهري').includes('شهري');
+    const guideYear = g.year || String(plan.period?.year || (g.fromDate || '').slice(0, 4));
+    const guideMonth = g.monthName || (plan.period?.periodLabel || '').replace(/\s*\d{4}\s*/, '').trim();
     if (deSummaryGrid) {
       deSummaryGrid.innerHTML = `
         <div class="qoyod-guide-row"><div><span class="g-label">تصنيف الأصل</span><span class="g-val">${escapeHtml(g.classification || 'سيارات')}</span></div></div>
         <div class="qoyod-guide-row"><div><span class="g-label">اسم الأصل</span><span class="g-val">${escapeHtml(g.assetName || 'جميع الأصول')}</span></div></div>
-        <div class="qoyod-guide-row"><div><span class="g-label">نوع الفترة والفترة</span><span class="g-val">${escapeHtml(g.periodTypeLabel || 'يومي')} • <span class="num">${escapeHtml(g.fromDate || '')}</span> ← <span class="num">${escapeHtml(g.toDate || '')}</span></span></div></div>
+        <div class="qoyod-guide-row"><div><span class="g-label">نوع فترة الإهلاك</span><span class="g-val">${escapeHtml(g.periodTypeLabel || 'شهري')}</span></div></div>
+        <div class="qoyod-guide-row"><div><span class="g-label">الفترة</span><span class="g-val">${
+          isMonthlyGuide
+            ? `السنة: <span class="num">${escapeHtml(guideYear)}</span> • الشهر: <strong>${escapeHtml(guideMonth)}</strong>`
+            : `<span class="num">${escapeHtml(g.fromDate || '')}</span> ← <span class="num">${escapeHtml(g.toDate || '')}</span>`
+        }</span></div></div>
         <div class="qoyod-guide-row" style="background:#fdf6e7;border-color:#ecc97b"><div><span class="g-label">إجمالي الإهلاك المتوقع</span><span class="g-val num">${fmtMoneyWithCur(plan.totalAmount)}</span></div><span class="badge badge-success">شاشة إهلاك قيود DE</span></div>
       `;
     }
@@ -887,13 +895,22 @@ async function openConfirmModalForPayload(payload) {
       </div>
     `;
 
+    const isMonthlyGuide = (guide.periodTypeLabel || 'شهري').includes('شهري');
+    const guideYear = guide.year || String(plan.period?.year || (guide.fromDate || '').slice(0, 4));
+    const guideMonth = guide.monthName || (plan.period?.periodLabel || '').replace(/\s*\d{4}\s*/, '').trim();
+
     $('confirm-run-body').innerHTML = `
       <div class="qoyod-guide-grid">
         ${renderCopyRow('تصنيف الأصل في قيود', guide.classification, guide.classification)}
         ${renderCopyRow('اسم الأصل في قيود', guide.assetName, guide.assetName)}
-        ${renderCopyRow('نوع فترة الإهلاك', guide.periodTypeLabel, null)}
-        ${renderCopyRow('الفترة — من', guide.fromDate, guide.fromDate, true)}
-        ${renderCopyRow('الفترة — إلى', guide.toDate, guide.toDate, true)}
+        ${renderCopyRow('نوع فترة الإهلاك', guide.periodTypeLabel || 'شهري', null)}
+        ${
+          isMonthlyGuide
+            ? `${renderCopyRow('الفترة — السنة', guideYear, guideYear, true)}
+               ${renderCopyRow('الفترة — الشهر', guideMonth, guideMonth, false)}`
+            : `${renderCopyRow('الفترة — من', guide.fromDate, guide.fromDate, true)}
+               ${renderCopyRow('الفترة — إلى', guide.toDate, guide.toDate, true)}`
+        }
         <div class="qoyod-guide-row" style="background:#fdf6e7;border-color:#ecc97b">
           <div>
             <span class="g-label">إجمالي قيمة الإهلاك المتوقعة (${escapeHtml(plan.period.periodLabel)})</span>

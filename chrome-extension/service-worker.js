@@ -7,7 +7,7 @@
 // - Resolves Asset IDs & submits DE form 100% first-party inside Qoyod's MAIN world, then auto-closes the window.
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
-const EXT_VERSION = '1.7.4';
+const EXT_VERSION = '1.7.5';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -722,12 +722,7 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       if ($) { try { $(inp).trigger('input').trigger('change').trigger('changeDate'); } catch {} }
     };
 
-    setDate(fromInp, cfg.fromDate);
-    await sleep(120);
-    setDate(toInp, cfg.toDate);
-    await sleep(150);
-
-    // STEP 4 & 5: Period Type — detect full month directly from dates (`2026-09-01`..`2026-09-30`) OR `periodTypeLabel === 'شهري'`!
+    // STEP 4 & 5 (Exact Qoyod Order): Period Type ("شهري") -> Year ("2026") -> Month ("سبتمبر"), falling back to Daily only for mid-month partial assets!
     const [fY, fM, fD] = String(cfg.fromDate || '2026-09-01').split('-').map(Number);
     const [tY, tM, tD] = String(cfg.toDate || '2026-09-30').split('-').map(Number);
     const lastDayInFromMonth = fY && fM ? new Date(fY, fM, 0).getDate() : 30;
