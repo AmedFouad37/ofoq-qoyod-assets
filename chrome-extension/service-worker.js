@@ -7,7 +7,7 @@
 // - Resolves Asset IDs & submits DE form 100% first-party inside Qoyod's MAIN world, then auto-closes the window.
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
-const EXT_VERSION = '1.7.0';
+const EXT_VERSION = '1.7.1';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -210,11 +210,16 @@ function qoyodMainWorldFillAndSubmit(cfg) {
         candidates.push({ el, prio });
       };
 
-      for (const el of document.querySelectorAll('a, button, label, div, li')) {
+      // Check elements with jQuery click handlers or onclick attributes first!
+      for (const el of document.querySelectorAll('a, button, label, div, li, span, img, svg')) {
+        if (!isVis(el) || el.closest('nav, header, aside, .sidebar, .navbar')) continue;
         const t = normAr(el.textContent);
-        const hint = `${el.id} ${el.className} ${el.getAttribute('onclick') || ''} ${el.getAttribute('data-type') || ''}`;
+        const hint = `${el.id} ${el.className} ${el.getAttribute('onclick') || ''} ${el.getAttribute('data-type') || ''} ${el.getAttribute('data-target') || ''}`;
+        const hasJqClick = Boolean($ && $._data && $._data(el, 'events')?.click);
         if (/posting|recorded/i.test(hint)) {
-          addCand(el, 1);
+          addCand(el, hasJqClick ? 0 : 1);
+        } else if (hasJqClick && t.length < 140 && !t.includes(normAr('رجوع'))) {
+          addCand(el, t.includes(normAr('مسجل')) ? 1 : 2);
         } else if (t && t.length < 75 && (t.includes(normAr('إهلاك مسجل')) || t.includes(normAr('اهلاك مسجل')) || t.includes('recorded'))) {
           const card = el.closest('a, button, [onclick], [data-type], .card, [class*="box"], [class*="option"]') || el;
           addCand(card, 2);
@@ -228,14 +233,26 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       }
 
       candidates.sort((a, b) => a.prio - b.prio);
-      for (const c of candidates.slice(0, 6)) {
-        try { c.el.click(); } catch {}
+      for (const c of candidates.slice(0, 8)) {
+        try {
+          c.el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+          c.el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+          c.el.click();
+        } catch {}
         if ($) { try { $(c.el).trigger('click'); } catch {} }
         for (let i = 0; i < 6; i += 1) {
           await sleep(220);
           if (isVis(form)) break;
         }
         if (isVis(form)) break;
+        // If we accidentally opened the OTHER Step-2 form, return to Step 1 and try next candidate
+        const step1Tab = Array.from(document.querySelectorAll('a, button, div, span, li')).find(
+          (e) => e.children.length <= 2 && normAr(e.textContent).includes(normAr('الخطوة الاولى')) && isVis(e)
+        );
+        if (step1Tab) {
+          try { step1Tab.click(); } catch {}
+          await sleep(250);
+        }
       }
     }
 
@@ -245,10 +262,14 @@ function qoyodMainWorldFillAndSubmit(cfg) {
     const fromInp = form.querySelector('input[name="depreciation[from_date]"]');
     const toInp = form.querySelector('input[name="depreciation[to_date]"]');
     const refInp = form.querySelector('input[name="depreciation[reference]"]');
+
+    // Prefer a VISIBLE "حفظ" button (even if <button type="button"> or <a>!) before falling back to hidden submit inputs
+    const allFormBtns = Array.from(form.querySelectorAll('button, input[type="submit"], input[type="button"], a.btn'));
     const saveBtn =
+      allFormBtns.find((b) => isVis(b) && /^(?:حفظ|save)/i.test(normAr(b.tagName === 'INPUT' ? b.value : b.textContent))) ||
+      allFormBtns.find((b) => /^(?:حفظ|save)/i.test(normAr(b.tagName === 'INPUT' ? b.value : b.textContent))) ||
       form.querySelector('input[type="submit"][name="commit"]') ||
-      form.querySelector('button[type="submit"]') ||
-      form.querySelector('input[type="submit"]');
+      form.querySelector('button[type="submit"], input[type="submit"]');
 
     if (!catSel || !assetSel || !periodSel || !fromInp || !toInp || !saveBtn) {
       return {
@@ -257,16 +278,70 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       };
     }
 
-    const setSelect = (sel, val) => {
+    // Native + Real Select2 UI + Safe Select2 Event payload (`params.data`) helper!
+    const selectViaRealSelect2OrFallback = async (sel, val, labelHint, searchToken = '') => {
       const strVal = String(val);
-      for (const opt of sel.options) opt.selected = opt.value === strVal;
+      // 1) Try real Select2 dropdown UI interaction so Qoyod's own Select2 callbacks fire with full internal state!
+      if ($ && $(sel).data('select2')) {
+        try {
+          $(sel).select2('open');
+          await sleep(220);
+          const searchField = document.querySelector('.select2-container--open .select2-search__field');
+          if (searchField && searchToken) {
+            searchField.value = searchToken;
+            searchField.dispatchEvent(new Event('input', { bubbles: true }));
+            searchField.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+            await sleep(650);
+          }
+          const resultItems = Array.from(
+            document.querySelectorAll('.select2-container--open .select2-results__option:not([aria-disabled="true"])')
+          );
+          const wantedNorm = normAr(labelHint || '');
+          const tokNorm = normAr(searchToken || '');
+          const targetLi =
+            resultItems.find((li) => wantedNorm && normAr(li.textContent) === wantedNorm) ||
+            resultItems.find((li) => wantedNorm && normAr(li.textContent).includes(wantedNorm)) ||
+            resultItems.find((li) => tokNorm && normAr(li.textContent).includes(tokNorm));
+          if (targetLi) {
+            targetLi.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            targetLi.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+            targetLi.click();
+            await sleep(250);
+            if (String(sel.value) === strVal || Array.from(sel.selectedOptions || []).some((o) => o.value === strVal)) {
+              return;
+            }
+          }
+          try { $(sel).select2('close'); } catch {}
+        } catch {}
+      }
+
+      // 2) Fallback: set <option>, trigger jQuery change AND pass full Select2 v4 `params.data` object (never bare select2:select!)
+      let matchedOptionEl = null;
+      for (const opt of sel.options) {
+        const isMatch = opt.value === strVal;
+        opt.selected = isMatch;
+        if (isMatch) matchedOptionEl = opt;
+      }
       sel.value = strVal;
       sel.dispatchEvent(new Event('input', { bubbles: true }));
       sel.dispatchEvent(new Event('change', { bubbles: true }));
       if ($) {
         const $s = $(sel);
         try { $s.val(sel.multiple ? [strVal] : strVal); } catch {}
-        try { $s.trigger('change').trigger('select2:select'); } catch {}
+        try { $s.trigger('change'); } catch {}
+        try {
+          const s2Event = $.Event('select2:select', {
+            params: {
+              data: {
+                id: strVal,
+                text: matchedOptionEl ? matchedOptionEl.textContent.trim() : String(labelHint || strVal),
+                element: matchedOptionEl || undefined,
+                selected: true,
+              },
+            },
+          });
+          $s.trigger(s2Event);
+        } catch {}
         try { if (typeof $s.selectpicker === 'function') $s.selectpicker('refresh'); } catch {}
       }
     };
@@ -284,12 +359,13 @@ function qoyodMainWorldFillAndSubmit(cfg) {
     if (!bestCatOpt || bestCatScore < 60) {
       return { ok: false, error: 'تعذر إيجاد تصنيف الأصل (سيارات) داخل قيود.' };
     }
-    setSelect(catSel, bestCatOpt.value);
+    await selectViaRealSelect2OrFallback(catSel, bestCatOpt.value, bestCatOpt.textContent.trim(), 'سيارات');
 
-    // Wait up to 3.5s for Qoyod's own AJAX to populate Fixed Assets
-    for (let w = 0; w < 14; w += 1) {
+    // Wait up to 4s for Qoyod's own AJAX to populate Fixed Assets & #classification_info_posting
+    for (let w = 0; w < 16; w += 1) {
       await sleep(250);
-      if (assetSel.options.length > 2) break;
+      const infoTxt = (document.querySelector('#classification_info_posting')?.textContent || '').trim();
+      if (assetSel.options.length > 2 || infoTxt.length > 0) break;
     }
 
     // Helper: First-party AJAX lookup of assets right inside Qoyod's origin if Select2 uses remote AJAX!
@@ -431,7 +507,7 @@ function qoyodMainWorldFillAndSubmit(cfg) {
           error: `تعذر تحديد السيارة (${cfg.assetName}) داخل قائمة قيود.`,
         };
       }
-      setSelect(assetSel, bestAssetOpt.value);
+      await selectViaRealSelect2OrFallback(assetSel, bestAssetOpt.value, bestAssetOpt.textContent.trim(), digits[0] || cfg.assetName);
       await sleep(1400);
 
       // Ensure hidden asset_ids field is also populated if Qoyod's Select2 UI didn't populate it programmatically
@@ -443,7 +519,7 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       const allOpt =
         Array.from(assetSel.options).find((o) => normAr(o.textContent).includes(normAr('جميع الاصول')) || /all/i.test(o.textContent)) ||
         assetSel.options[0];
-      if (allOpt) setSelect(assetSel, allOpt.value);
+      if (allOpt) await selectViaRealSelect2OrFallback(assetSel, allOpt.value, allOpt.textContent.trim());
       await sleep(1400);
     }
 
@@ -458,7 +534,7 @@ function qoyodMainWorldFillAndSubmit(cfg) {
         bestPerOpt = o;
       }
     }
-    if (bestPerOpt) setSelect(periodSel, bestPerOpt.value);
+    if (bestPerOpt) await selectViaRealSelect2OrFallback(periodSel, bestPerOpt.value, bestPerOpt.textContent.trim());
     await sleep(250);
 
     // STEP 5: Set From & To Dates via Qoyod's own Datepicker API
@@ -494,20 +570,51 @@ function qoyodMainWorldFillAndSubmit(cfg) {
     await sleep(600);
 
     const refVal = (refInp?.value || '').trim() || null;
+    const invalidEls = Array.from(form.querySelectorAll(':invalid')).map((e) => e.name || e.id || e.tagName);
     const snapshotBeforeSave = {
+      formVis: isVis(form),
       catVal: catSel.value,
       assetVal: assetSel.value,
+      assetOpts: assetSel.options.length,
       periodVal: periodSel.value,
       fromVal: fromInp.value,
       toVal: toInp.value,
       isCompleted: form.querySelector('#depreciation_is_completed_posting, input[name="is_completed"]')?.value || '',
       assetIdsHidden: form.querySelector('input[name="asset_ids"]')?.value || '',
       classInfo: (document.querySelector('#classification_info_posting')?.textContent || '').trim().slice(0, 140),
+      saveTag: `${saveBtn.tagName}#${saveBtn.id || ''}.${saveBtn.type || ''}`,
+      invalid: invalidEls.join(','),
     };
 
-    // STEP 6: Click Qoyod's REAL "حفظ" button!
+    // STEP 6: Click Qoyod's REAL "حفظ" button (MouseEvents + native click + jQuery click + requestSubmit fallback)!
     saveBtn.disabled = false;
-    saveBtn.click();
+    const beforeHref = window.location.href;
+    try {
+      saveBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      saveBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      saveBtn.click();
+    } catch {}
+    if ($) {
+      try { $(saveBtn).trigger('click'); } catch {}
+    }
+
+    // Wait 1.6s: if neither navigation, modal, nor error appeared, trigger form submit cleanly!
+    await sleep(1600);
+    const hasModalOrErr = Boolean(
+      document.querySelector('.swal2-popup, .sweet-alert, .modal.show, .modal.in, .alert-danger, .toast-error, .parsley-errors-list li')
+    );
+    if (window.location.href === beforeHref && !hasModalOrErr) {
+      if (typeof form.requestSubmit === 'function') {
+        try {
+          if (saveBtn.type === 'submit' && form.contains(saveBtn)) form.requestSubmit(saveBtn);
+          else form.requestSubmit();
+        } catch {
+          try { if ($) $(form).trigger('submit'); } catch {}
+        }
+      } else if ($) {
+        try { $(form).trigger('submit'); } catch {}
+      }
+    }
 
     return { ok: true, qoyodRef: refVal, snapshotBeforeSave };
   })();
@@ -805,8 +912,8 @@ async function runFirstPartyDepreciationJob(job, appTabId) {
       ok: false,
       message:
         outcome.state === 'error'
-          ? `رسالة من قيود: ${outcome.message} [from=${snap.fromVal}, to=${snap.toVal}, isCompleted=${snap.isCompleted}]`
-          : `لم يكتمل الحفظ خلال المهلة (url=${outcome.url || '?'} | from=${snap.fromVal} | to=${snap.toVal} | isCompleted=${snap.isCompleted} | info=${snap.classInfo}).`,
+          ? `رسالة من قيود: ${outcome.message} [cat=${snap.catVal}, asset=${snap.assetVal}, from=${snap.fromVal}, to=${snap.toVal}, isCompleted=${snap.isCompleted}]`
+          : `لم يكتمل الحفظ خلال المهلة (formVis=${snap.formVis} | cat=${snap.catVal} | asset=${snap.assetVal}/${snap.assetOpts} | from=${snap.fromVal} | to=${snap.toVal} | isCompleted=${snap.isCompleted} | save=${snap.saveTag} | inv=${snap.invalid || 'none'} | info=${snap.classInfo}).`,
     });
   } catch (err) {
     await finish({
