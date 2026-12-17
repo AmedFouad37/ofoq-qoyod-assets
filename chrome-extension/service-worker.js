@@ -7,7 +7,7 @@
 // - Resolves Asset IDs & submits DE form 100% first-party inside Qoyod's MAIN world, then auto-closes the window.
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
-const EXT_VERSION = '1.7.3';
+const EXT_VERSION = '1.7.4';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -602,30 +602,72 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       if (!assetRes.ok) {
         const fetched = await discoverAssetViaFirstPartyAjax(chosenCatId, wanted);
         if (fetched) {
-          let opt = Array.from(assetSel.options).find((o) => String(o.value) === String(fetched.value));
+          const strVal = String(fetched.value);
+          let opt = Array.from(assetSel.options).find((o) => String(o.value) === strVal);
           if (!opt) {
-            opt = new Option(fetched.text, String(fetched.value), false, false);
+            opt = new Option(fetched.text, strVal, true, true);
             assetSel.appendChild(opt);
-            rebuildWidgetIfNeeded(assetSel);
-            await sleep(120);
           }
-          for (const o of assetSel.options) o.selected = String(o.value) === String(fetched.value);
-          if (!assetSel.multiple) assetSel.value = String(fetched.value);
-          assetSel.dispatchEvent(new Event('change', { bubbles: true }));
+          // Select exclusively FIRST, THEN rebuild & refresh Bootstrap Multiselect / Bootstrap-Select / Chosen / Select2!
+          for (const o of assetSel.options) o.selected = String(o.value) === strVal;
+          if (!assetSel.multiple) assetSel.value = strVal;
+
           if ($) {
             const $a = $(assetSel);
+            if (typeof $a.multiselect === 'function') {
+              try { $a.multiselect('rebuild'); } catch {}
+              try { $a.multiselect('deselectAll', false); } catch {}
+              try { $a.multiselect('select', strVal, true); } catch {}
+              try { $a.multiselect('updateButtonText'); } catch {}
+            }
+            if (typeof $a.selectpicker === 'function') {
+              try { $a.selectpicker('refresh'); } catch {}
+              try { $a.selectpicker('val', assetSel.multiple ? [strVal] : strVal); } catch {}
+              try { $a.selectpicker('render'); } catch {}
+              try { $a.trigger('changed.bs.select'); } catch {}
+            }
+            if ($a.data('chosen')) {
+              try { $a.trigger('chosen:updated'); } catch {}
+            }
+            try { $a.val(assetSel.multiple ? [strVal] : strVal).trigger('change'); } catch {}
             const s2a = $a.data('select2');
-            try { $a.val(assetSel.multiple ? [String(fetched.value)] : String(fetched.value)).trigger('change'); } catch {}
             if (s2a) {
-              const fullData = { ...(fetched.raw || {}), id: String(fetched.value), text: fetched.text, element: opt, selected: true };
+              const fullData = { ...(fetched.raw || {}), id: strVal, text: fetched.text, element: opt, selected: true };
               try {
                 if (typeof s2a.trigger === 'function') s2a.trigger('select', { data: fullData });
                 else $a.trigger($.Event('select2:select', { params: { data: fullData } }));
               } catch {}
             }
           }
-          assetRes = { ok: true, via: 'ajax_inject' };
-          assetPickVia = 'ajax_inject';
+          assetSel.dispatchEvent(new Event('input', { bubbles: true }));
+          assetSel.dispatchEvent(new Event('change', { bubbles: true }));
+
+          // If a custom dropdown menu / button still displays "يرجى الاختيار", open it and click the real matching item!
+          await sleep(180);
+          const assetWrap = assetSel.closest('.form-group, .col-sm-8, .col-md-8, .col-lg-8, .input-group') || assetSel.parentElement;
+          const toggleBtn = assetWrap?.querySelector('button.dropdown-toggle, button.multiselect, .btn.dropdown-toggle, .select2-selection');
+          if (toggleBtn && normAr(toggleBtn.textContent).includes(normAr('يرجى الاختيار'))) {
+            try { toggleBtn.click(); } catch {}
+            await sleep(250);
+            const menuItems = Array.from(
+              (assetWrap || document).querySelectorAll('.dropdown-menu li, .dropdown-menu a, .multiselect-container li, .multiselect-container label')
+            );
+            const matchItem =
+              menuItems.find((el) => {
+                const inp = el.querySelector?.('input');
+                return inp && String(inp.value) === strVal;
+              }) ||
+              menuItems.find((el) => scoreMatch(el.textContent, wanted) >= 60);
+            if (matchItem) {
+              const cb = matchItem.querySelector?.('input[type="checkbox"], input[type="radio"]');
+              try { (cb || matchItem).click(); } catch {}
+              await sleep(200);
+            }
+            try { toggleBtn.click(); } catch {}
+          }
+
+          assetRes = { ok: true, via: 'ajax_widget_sync' };
+          assetPickVia = 'ajax_widget_sync';
         }
       }
 
@@ -800,6 +842,7 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       .trim()
       .slice(0, 50);
 
+    const assetWrapDiag = (assetSel.closest('.form-group, .col-sm-8, .col-md-8') || assetSel.parentElement)?.innerHTML?.replace(/\s+/g, ' ').slice(0, 180) || '';
     const snapshotBeforeSave = {
       formVis: isVis(form),
       catVal: selectedCats || catSel.value,
@@ -813,6 +856,7 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       classInfo: (document.querySelector('#classification_info_posting')?.textContent || '').trim().slice(0, 140),
       saveTag: `${saveBtn.tagName}#${saveBtn.id || ''}.${saveBtn.type || ''}`,
       invalid: visibleInvalidEls.join(','),
+      assetDom: assetWrapDiag,
     };
 
     // STEP 6: Click Qoyod's REAL "#product_submit" ("حفظ") button natively!
@@ -894,10 +938,10 @@ function qoyodMainWorldPollOutcome() {
     }
   }
 
-  // 3. Check for visible validation errors on the form / toastr
+  // 3. Check for visible validation errors on the form / toastr (including custom red labels like "هذا الحقل مطلوب")
   const errEls = Array.from(
     document.querySelectorAll(
-      '.alert-danger, .toast-error, .toast-warning, .parsley-errors-list li, .field_with_errors .help-block, .invalid-feedback, #error_explanation li, .error-message, .text-danger'
+      '.alert-danger, .toast-error, .toast-warning, .parsley-errors-list li, .field_with_errors .help-block, .invalid-feedback, #error_explanation li, .error-message, .text-danger, label.error, span.error, div.error'
     )
   ).filter((el) => isVis(el) && (el.textContent || '').trim().length > 2);
 
@@ -1118,8 +1162,8 @@ async function runFirstPartyDepreciationJob(job, appTabId) {
       ok: false,
       message:
         outcome.state === 'error'
-          ? `رسالة من قيود: ${outcome.message} [cat=${snap.catVal}, asset=${snap.assetVal}, period=${snap.periodVal}, isCompleted=${snap.isCompleted}]`
-          : `لم يكتمل الحفظ خلال المهلة (formVis=${snap.formVis} | cat=${snap.catVal} | asset=${snap.assetVal}/${snap.assetOpts} | period=${snap.periodVal} | from=${snap.fromVal} | to=${snap.toVal} | isCompleted=${snap.isCompleted} | inv=${snap.invalid || 'none'} | info=${snap.classInfo}).`,
+          ? `رسالة من قيود: ${outcome.message} [cat=${snap.catVal}, asset=${snap.assetVal}, period=${snap.periodVal}, dom=${snap.assetDom || ''}]`
+          : `لم يكتمل الحفظ خلال المهلة (formVis=${snap.formVis} | cat=${snap.catVal} | asset=${snap.assetVal}/${snap.assetOpts} | period=${snap.periodVal} | isCompleted=${snap.isCompleted} | inv=${snap.invalid || 'none'} | dom=${snap.assetDom || ''}).`,
     });
   } catch (err) {
     await finish({
