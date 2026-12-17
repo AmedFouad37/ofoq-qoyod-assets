@@ -7,7 +7,7 @@
 // - Resolves Asset IDs & submits DE form 100% first-party inside Qoyod's MAIN world, then auto-closes the window.
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
-const EXT_VERSION = '1.7.1';
+const EXT_VERSION = '1.7.2';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -278,91 +278,117 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       };
     }
 
-    // Native + Real Select2 UI + Safe Select2 Event payload (`params.data`) helper!
-    const selectViaRealSelect2OrFallback = async (sel, val, labelHint, searchToken = '') => {
+    // Unified exclusive selector for Bootstrap Multiselect, Bootstrap-Select, Select2 (single & multiple), Chosen & native <select>
+    // NEVER leaves "جميع التصنيفات" (All) checked alongside the target option, and NEVER toggles off an already-selected item!
+    const rebuildWidgetIfNeeded = (sel) => {
+      if (!$) return;
+      const $s = $(sel);
+      try { if (typeof $s.multiselect === 'function') $s.multiselect('rebuild'); } catch {}
+      try { if (typeof $s.selectpicker === 'function') $s.selectpicker('refresh'); } catch {}
+      try { if ($s.data('chosen')) $s.trigger('chosen:updated'); } catch {}
+    };
+
+    const selectExclusively = async (sel, val, labelHint = '') => {
       const strVal = String(val);
-      // 1) Try real Select2 dropdown UI interaction so Qoyod's own Select2 callbacks fire with full internal state!
-      if ($ && $(sel).data('select2')) {
-        try {
-          $(sel).select2('open');
-          await sleep(220);
-          const searchField = document.querySelector('.select2-container--open .select2-search__field');
-          if (searchField && searchToken) {
-            searchField.value = searchToken;
-            searchField.dispatchEvent(new Event('input', { bubbles: true }));
-            searchField.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
-            await sleep(650);
+      const wrap = sel.closest('.form-group, .col-sm-8, .col-md-8, .col-lg-8, .input-group') || sel.parentElement;
+
+      // 1) Bootstrap Multiselect / custom checkbox menu: uncheck all OTHER checked boxes ("All" / "جميع التصنيفات") first!
+      const menuCheckboxes = wrap
+        ? Array.from(
+            wrap.querySelectorAll(
+              '.multiselect-container input[type="checkbox"], .multiselect-container input[type="radio"], .ms-drop input[type="checkbox"], .SumoSelect input[type="checkbox"]'
+            )
+          )
+        : [];
+
+      if (menuCheckboxes.length > 0) {
+        for (const cb of menuCheckboxes) {
+          if (cb.checked && String(cb.value) !== strVal) {
+            try { cb.click(); } catch {}
           }
-          const resultItems = Array.from(
-            document.querySelectorAll('.select2-container--open .select2-results__option:not([aria-disabled="true"])')
-          );
-          const wantedNorm = normAr(labelHint || '');
-          const tokNorm = normAr(searchToken || '');
-          const targetLi =
-            resultItems.find((li) => wantedNorm && normAr(li.textContent) === wantedNorm) ||
-            resultItems.find((li) => wantedNorm && normAr(li.textContent).includes(wantedNorm)) ||
-            resultItems.find((li) => tokNorm && normAr(li.textContent).includes(tokNorm));
-          if (targetLi) {
-            targetLi.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-            targetLi.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-            targetLi.click();
-            await sleep(250);
-            if (String(sel.value) === strVal || Array.from(sel.selectedOptions || []).some((o) => o.value === strVal)) {
-              return;
-            }
-          }
-          try { $(sel).select2('close'); } catch {}
-        } catch {}
+        }
+        await sleep(80);
+        const targetCb =
+          menuCheckboxes.find((cb) => String(cb.value) === strVal) ||
+          menuCheckboxes.find((cb) => labelHint && normAr(cb.closest('label')?.textContent || '').includes(normAr(labelHint)));
+        if (targetCb && !targetCb.checked) {
+          try { targetCb.click(); } catch {}
+          await sleep(120);
+        }
       }
 
-      // 2) Fallback: set <option>, trigger jQuery change AND pass full Select2 v4 `params.data` object (never bare select2:select!)
+      // 2) Plugin APIs (Bootstrap Multiselect / Bootstrap-Select)
+      if ($) {
+        const $s = $(sel);
+        if (typeof $s.multiselect === 'function') {
+          try { $s.multiselect('deselectAll', false); } catch {}
+          try { $s.multiselect('select', strVal, true); } catch {}
+          try { $s.multiselect('updateButtonText'); } catch {}
+        }
+        if (typeof $s.selectpicker === 'function') {
+          try { $s.selectpicker('deselectAll'); } catch {}
+          try { $s.selectpicker('val', sel.multiple ? [strVal] : strVal); } catch {}
+          try { $s.selectpicker('refresh'); } catch {}
+        }
+      }
+
+      // 3) Enforce strictly exclusive selection on underlying <select> & notify jQuery / Select2 safely
       let matchedOptionEl = null;
       for (const opt of sel.options) {
-        const isMatch = opt.value === strVal;
+        const isMatch = String(opt.value) === strVal;
         opt.selected = isMatch;
         if (isMatch) matchedOptionEl = opt;
       }
-      sel.value = strVal;
+      if (!sel.multiple) sel.value = strVal;
+
       sel.dispatchEvent(new Event('input', { bubbles: true }));
       sel.dispatchEvent(new Event('change', { bubbles: true }));
+
       if ($) {
         const $s = $(sel);
-        try { $s.val(sel.multiple ? [strVal] : strVal); } catch {}
-        try { $s.trigger('change'); } catch {}
         try {
-          const s2Event = $.Event('select2:select', {
-            params: {
-              data: {
-                id: strVal,
-                text: matchedOptionEl ? matchedOptionEl.textContent.trim() : String(labelHint || strVal),
-                element: matchedOptionEl || undefined,
-                selected: true,
-              },
-            },
-          });
-          $s.trigger(s2Event);
+          if (sel.multiple && $s.data('select2')) {
+            $s.val(null);
+          }
+          $s.val(sel.multiple ? [strVal] : strVal);
         } catch {}
-        try { if (typeof $s.selectpicker === 'function') $s.selectpicker('refresh'); } catch {}
+        try { $s.trigger('change'); } catch {}
+        if ($s.data('select2')) {
+          try {
+            const s2Event = $.Event('select2:select', {
+              params: {
+                data: {
+                  id: strVal,
+                  text: matchedOptionEl ? matchedOptionEl.textContent.trim() : String(labelHint || strVal),
+                  element: matchedOptionEl || undefined,
+                  selected: true,
+                },
+              },
+            });
+            $s.trigger(s2Event);
+          } catch {}
+        }
       }
     };
 
-    // STEP 2: Pick Classification ("سيارات")
+    // STEP 2: Pick Classification ("السيارات") EXCLUSIVELY (unchecking "جميع التصنيفات" / "All"!)
     let bestCatOpt = null;
     let bestCatScore = 0;
     for (const o of catSel.options) {
-      const sc = scoreMatch(o.textContent, [cfg.classification || 'سيارات', 'سيارات', 'Fleet', 'Vehicles']);
+      if (/^all$/i.test(o.value) || normAr(o.textContent).includes(normAr('جميع التصنيفات'))) continue;
+      const sc = scoreMatch(o.textContent, [cfg.classification || 'سيارات', 'السيارات', 'سيارات', 'Fleet', 'Vehicles']);
       if (sc > bestCatScore) {
         bestCatScore = sc;
         bestCatOpt = o;
       }
     }
     if (!bestCatOpt || bestCatScore < 60) {
-      return { ok: false, error: 'تعذر إيجاد تصنيف الأصل (سيارات) داخل قيود.' };
+      return { ok: false, error: 'تعذر إيجاد تصنيف الأصل (السيارات) داخل قيود.' };
     }
-    await selectViaRealSelect2OrFallback(catSel, bestCatOpt.value, bestCatOpt.textContent.trim(), 'سيارات');
+    await selectExclusively(catSel, bestCatOpt.value, bestCatOpt.textContent.trim());
 
-    // Wait up to 4s for Qoyod's own AJAX to populate Fixed Assets & #classification_info_posting
-    for (let w = 0; w < 16; w += 1) {
+    // Wait up to 5s for Qoyod's real AJAX to populate the 28 cars into Fixed Assets & #classification_info_posting
+    for (let w = 0; w < 20; w += 1) {
       await sleep(250);
       const infoTxt = (document.querySelector('#classification_info_posting')?.textContent || '').trim();
       if (assetSel.options.length > 2 || infoTxt.length > 0) break;
@@ -494,10 +520,13 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       if (!bestAssetOpt || bestAssetSc < 60) {
         const fetched = await discoverAssetViaFirstPartyAjax(bestCatOpt.value, wanted);
         if (fetched) {
-          bestAssetOpt =
-            Array.from(assetSel.options).find((o) => o.value === String(fetched.value)) ||
-            new Option(fetched.text, String(fetched.value), true, true);
-          if (!bestAssetOpt.parentElement) assetSel.appendChild(bestAssetOpt);
+          bestAssetOpt = Array.from(assetSel.options).find((o) => o.value === String(fetched.value));
+          if (!bestAssetOpt) {
+            bestAssetOpt = new Option(fetched.text, String(fetched.value), false, false);
+            assetSel.appendChild(bestAssetOpt);
+            rebuildWidgetIfNeeded(assetSel);
+            await sleep(120);
+          }
         }
       }
 
@@ -507,40 +536,26 @@ function qoyodMainWorldFillAndSubmit(cfg) {
           error: `تعذر تحديد السيارة (${cfg.assetName}) داخل قائمة قيود.`,
         };
       }
-      await selectViaRealSelect2OrFallback(assetSel, bestAssetOpt.value, bestAssetOpt.textContent.trim(), digits[0] || cfg.assetName);
+      await selectExclusively(assetSel, bestAssetOpt.value, bestAssetOpt.textContent.trim());
       await sleep(1400);
 
-      // Ensure hidden asset_ids field is also populated if Qoyod's Select2 UI didn't populate it programmatically
       const assetIdsHidden = form.querySelector('input[name="asset_ids"]');
       if (assetIdsHidden && !assetIdsHidden.value) {
         assetIdsHidden.value = String(bestAssetOpt.value);
       }
     } else {
       const allOpt =
-        Array.from(assetSel.options).find((o) => normAr(o.textContent).includes(normAr('جميع الاصول')) || /all/i.test(o.textContent)) ||
+        Array.from(assetSel.options).find((o) => normAr(o.textContent).includes(normAr('جميع الاصول')) || /^all$/i.test(o.value) || /all/i.test(o.textContent)) ||
         assetSel.options[0];
-      if (allOpt) await selectViaRealSelect2OrFallback(assetSel, allOpt.value, allOpt.textContent.trim());
+      if (allOpt) await selectExclusively(assetSel, allOpt.value, allOpt.textContent.trim());
       await sleep(1400);
     }
 
-    // STEP 4: Select Period Type ("daily" / "monthly")
-    const wantedPeriod = cfg.calcMethod === 'equal_12' ? ['شهري', 'شهرى', 'monthly'] : [cfg.periodTypeLabel || 'يومي', 'يومى', 'daily'];
-    let bestPerOpt = null;
-    let bestPerSc = 0;
-    for (const o of periodSel.options) {
-      const sc = scoreMatch(o.textContent, wantedPeriod) || (wantedPeriod.includes(o.value) ? 900 : 0);
-      if (sc > bestPerSc) {
-        bestPerSc = sc;
-        bestPerOpt = o;
-      }
-    }
-    if (bestPerOpt) await selectViaRealSelect2OrFallback(periodSel, bestPerOpt.value, bestPerOpt.textContent.trim());
-    await sleep(250);
-
-    // STEP 5: Set From & To Dates via Qoyod's own Datepicker API
+    // Helper to set date inputs via Qoyod's own Datepicker API
     const setDate = (inp, iso) => {
+      if (!inp || !iso) return;
       const [y, m, d] = String(iso).split('-').map(Number);
-      const jsDate = new Date(y, m - 1, d);
+      const jsDate = new Date(y, (m || 1) - 1, d || 1);
       if ($) {
         const $i = $(inp);
         try {
@@ -564,57 +579,153 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       if ($) { try { $(inp).trigger('input').trigger('change').trigger('changeDate'); } catch {} }
     };
 
+    // Always pre-fill from_date & to_date cleanly
     setDate(fromInp, cfg.fromDate);
-    await sleep(250);
+    await sleep(150);
     setDate(toInp, cfg.toDate);
-    await sleep(600);
+    await sleep(200);
 
+    // STEP 4 & 5: Period Type — prefer Monthly ("شهرى" / depreciation[month]) for full months unless partial mid-month ("يومي")!
+    const preferMonthly = normAr(cfg.periodTypeLabel || 'شهري').includes(normAr('شهري'));
+    const [yrStr, moStr] = String(cfg.fromDate || '2026-09-01').split('-');
+    const yrNum = Number(yrStr);
+    const moNum = Number(moStr);
+    const arMonths = ['', 'يناير', 'فبراير', 'مارس', 'ابريل', 'مايو', 'يونيو', 'يوليو', 'اغسطس', 'سبتمبر', 'اكتوبر', 'نوفمبر', 'ديسمبر'];
+    const enMonths = ['', 'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+    const enShort = ['', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+    let usedMonthly = false;
+    if (preferMonthly) {
+      const monthlyOpt = Array.from(periodSel.options).find(
+        (o) => /month/i.test(o.value) || normAr(o.textContent).includes(normAr('شهري'))
+      );
+      if (monthlyOpt) {
+        await selectExclusively(periodSel, monthlyOpt.value, monthlyOpt.textContent.trim());
+        await sleep(450);
+
+        const monthEl = form.querySelector('[name="depreciation[month]"]');
+        const yearEl = form.querySelector('select[name*="year"], input[name*="year"]');
+        if (yearEl) {
+          if (yearEl.tagName === 'SELECT') {
+            const yOpt = Array.from(yearEl.options).find((o) => o.value === yrStr || o.textContent.trim() === yrStr);
+            if (yOpt) await selectExclusively(yearEl, yOpt.value, yrStr);
+          } else {
+            yearEl.value = yrStr;
+            yearEl.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+
+        if (monthEl) {
+          if (monthEl.tagName === 'SELECT') {
+            const monthCandidates = [
+              `${yrStr}-${moStr}`,
+              `${moStr}-${yrStr}`,
+              `${moStr}/${yrStr}`,
+              `${yrStr}/${moStr}`,
+              `${arMonths[moNum]} ${yrStr}`,
+              `${enMonths[moNum]} ${yrStr}`,
+              `${enShort[moNum]} ${yrStr}`,
+              arMonths[moNum],
+              enMonths[moNum],
+              enShort[moNum],
+            ];
+            let bestM = null;
+            let bestMSc = 0;
+            for (const o of monthEl.options) {
+              const t = normAr(o.textContent);
+              const v = String(o.value).trim();
+              if (!t && !v) continue;
+              // Skip options explicitly mentioning a DIFFERENT year
+              const otherYr = t.match(/\b(20\d{2})\b/);
+              if (otherYr && otherYr[1] !== yrStr) continue;
+              let sc = scoreMatch(o.textContent, monthCandidates);
+              if (v === `${yrStr}-${moStr}` || v === `${moStr}-${yrStr}` || v === `${yrStr}-${moStr}-01`) sc = 1100;
+              else if (!otherYr && (v === String(moNum) || v === moStr)) sc = Math.max(sc, 750);
+              if (sc > bestMSc) {
+                bestMSc = sc;
+                bestM = o;
+              }
+            }
+            if (bestM && bestMSc >= 60) {
+              await selectExclusively(monthEl, bestM.value, bestM.textContent.trim());
+              usedMonthly = true;
+            }
+          } else {
+            // <input name="depreciation[month]"> (e.g. Bootstrap Datepicker month mode or type="month")
+            const jsMonthDate = new Date(yrNum, moNum - 1, 1);
+            if ($) {
+              const $m = $(monthEl);
+              try {
+                if (typeof $m.datepicker === 'function') {
+                  $m.datepicker('setDate', jsMonthDate);
+                  $m.datepicker('update', jsMonthDate);
+                }
+              } catch {}
+            }
+            if (!monthEl.value || !monthEl.value.trim()) {
+              const hint = `${monthEl.placeholder || ''} ${monthEl.getAttribute('data-date-format') || ''}`;
+              let mVal = `${yrStr}-${moStr}`;
+              if (/mm-yyyy/i.test(hint)) mVal = `${moStr}-${yrStr}`;
+              else if (/mm\/yyyy/i.test(hint)) mVal = `${moStr}/${yrStr}`;
+              const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+              if (setter) setter.call(monthEl, mVal);
+              else monthEl.value = mVal;
+            }
+            monthEl.dispatchEvent(new Event('input', { bubbles: true }));
+            monthEl.dispatchEvent(new Event('change', { bubbles: true }));
+            monthEl.dispatchEvent(new Event('blur', { bubbles: true }));
+            if ($) { try { $(monthEl).trigger('input').trigger('change').trigger('changeDate'); } catch {} }
+            await sleep(250);
+            if (monthEl.value && !monthEl.matches(':invalid')) {
+              usedMonthly = true;
+            }
+          }
+        }
+      }
+    }
+
+    if (!usedMonthly) {
+      const dailyOpt = Array.from(periodSel.options).find(
+        (o) => /daily/i.test(o.value) || normAr(o.textContent).includes(normAr('يومي'))
+      );
+      if (dailyOpt) await selectExclusively(periodSel, dailyOpt.value, dailyOpt.textContent.trim());
+      await sleep(250);
+      setDate(fromInp, cfg.fromDate);
+      setDate(toInp, cfg.toDate);
+      await sleep(300);
+    }
+
+    const monthField = form.querySelector('[name="depreciation[month]"]');
     const refVal = (refInp?.value || '').trim() || null;
-    const invalidEls = Array.from(form.querySelectorAll(':invalid')).map((e) => e.name || e.id || e.tagName);
+    const selectedCats = Array.from(catSel.selectedOptions || []).map((o) => o.value).join(',');
+    const selectedAssets = Array.from(assetSel.selectedOptions || []).map((o) => o.value).join(',');
+    const visibleInvalidEls = Array.from(form.querySelectorAll(':invalid'))
+      .filter((e) => isVis(e))
+      .map((e) => e.name || e.id || e.tagName);
+
     const snapshotBeforeSave = {
       formVis: isVis(form),
-      catVal: catSel.value,
-      assetVal: assetSel.value,
+      catVal: selectedCats || catSel.value,
+      assetVal: selectedAssets || assetSel.value,
       assetOpts: assetSel.options.length,
-      periodVal: periodSel.value,
+      periodVal: `${periodSel.value}(m=${monthField?.value || ''})`,
       fromVal: fromInp.value,
       toVal: toInp.value,
       isCompleted: form.querySelector('#depreciation_is_completed_posting, input[name="is_completed"]')?.value || '',
       assetIdsHidden: form.querySelector('input[name="asset_ids"]')?.value || '',
       classInfo: (document.querySelector('#classification_info_posting')?.textContent || '').trim().slice(0, 140),
       saveTag: `${saveBtn.tagName}#${saveBtn.id || ''}.${saveBtn.type || ''}`,
-      invalid: invalidEls.join(','),
+      invalid: visibleInvalidEls.join(','),
     };
 
-    // STEP 6: Click Qoyod's REAL "حفظ" button (MouseEvents + native click + jQuery click + requestSubmit fallback)!
+    // STEP 6: Click Qoyod's REAL "#product_submit" ("حفظ") button natively!
+    // (Do NOT call form.requestSubmit() because hidden inactive period fields like depreciation[week] carry HTML5 `required`!)
     saveBtn.disabled = false;
-    const beforeHref = window.location.href;
     try {
       saveBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       saveBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       saveBtn.click();
     } catch {}
-    if ($) {
-      try { $(saveBtn).trigger('click'); } catch {}
-    }
-
-    // Wait 1.6s: if neither navigation, modal, nor error appeared, trigger form submit cleanly!
-    await sleep(1600);
-    const hasModalOrErr = Boolean(
-      document.querySelector('.swal2-popup, .sweet-alert, .modal.show, .modal.in, .alert-danger, .toast-error, .parsley-errors-list li')
-    );
-    if (window.location.href === beforeHref && !hasModalOrErr) {
-      if (typeof form.requestSubmit === 'function') {
-        try {
-          if (saveBtn.type === 'submit' && form.contains(saveBtn)) form.requestSubmit(saveBtn);
-          else form.requestSubmit();
-        } catch {
-          try { if ($) $(form).trigger('submit'); } catch {}
-        }
-      } else if ($) {
-        try { $(form).trigger('submit'); } catch {}
-      }
-    }
 
     return { ok: true, qoyodRef: refVal, snapshotBeforeSave };
   })();
@@ -753,15 +864,14 @@ async function ensureQoyodAuthenticated(tabId, minWinId, targetUrl, progress) {
     return { ok: true };
   }
 
-  // If silent auto-login clicked submit, wait up to 10s for sign-in redirect!
+  // If silent auto-login clicked submit, wait up to 25s for sign-in redirect so slow connections NEVER un-minimize!
   if (loginCheck?.state === 'submitted_login') {
     await progress('auto_login', '🔐 جاري تسجيل الدخول التلقائي في قيود في الخلفية...');
-    for (let i = 0; i < 14; i += 1) {
-      await sleep(750);
+    for (let i = 0; i < 32; i += 1) {
+      await sleep(800);
       const t = await chrome.tabs.get(tabId).catch(() => null);
       if (!t) return { ok: false, error: 'أُغلقت نافذة الخلفية.' };
-      if (t.status === 'complete' && !isLoginUrl(t.url)) {
-        // Logged in! Navigate to /tenant/depreciations/new if redirected to dashboard
+      if (!isLoginUrl(t.url) && /qoyod\.com/i.test(t.url) && t.status === 'complete') {
         if (!/\/depreciations\/new/i.test(t.url)) {
           await chrome.tabs.update(tabId, { url: targetUrl });
           await waitForTabComplete(tabId, 16000);
@@ -854,7 +964,7 @@ async function runFirstPartyDepreciationJob(job, appTabId) {
           assetName: job.assetName || 'جميع الأصول',
           assetNameEn: job.assetNameEn || '',
           sku: job.sku || '',
-          periodTypeLabel: job.periodTypeLabel || 'يومي',
+          periodTypeLabel: job.periodTypeLabel || 'شهري',
           fromDate: job.fromDate,
           toDate: job.toDate,
         },
@@ -912,8 +1022,8 @@ async function runFirstPartyDepreciationJob(job, appTabId) {
       ok: false,
       message:
         outcome.state === 'error'
-          ? `رسالة من قيود: ${outcome.message} [cat=${snap.catVal}, asset=${snap.assetVal}, from=${snap.fromVal}, to=${snap.toVal}, isCompleted=${snap.isCompleted}]`
-          : `لم يكتمل الحفظ خلال المهلة (formVis=${snap.formVis} | cat=${snap.catVal} | asset=${snap.assetVal}/${snap.assetOpts} | from=${snap.fromVal} | to=${snap.toVal} | isCompleted=${snap.isCompleted} | save=${snap.saveTag} | inv=${snap.invalid || 'none'} | info=${snap.classInfo}).`,
+          ? `رسالة من قيود: ${outcome.message} [cat=${snap.catVal}, asset=${snap.assetVal}, period=${snap.periodVal}, isCompleted=${snap.isCompleted}]`
+          : `لم يكتمل الحفظ خلال المهلة (formVis=${snap.formVis} | cat=${snap.catVal} | asset=${snap.assetVal}/${snap.assetOpts} | period=${snap.periodVal} | from=${snap.fromVal} | to=${snap.toVal} | isCompleted=${snap.isCompleted} | inv=${snap.invalid || 'none'} | info=${snap.classInfo}).`,
     });
   } catch (err) {
     await finish({

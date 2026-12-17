@@ -830,7 +830,7 @@ async function openConfirmModalForPayload(payload) {
     const guide = plan.qoyodFormGuide || {
       classification: 'سيارات',
       assetName: plan.runMode === 'single' ? plan.lines[0].assetName : 'جميع الأصول',
-      periodTypeLabel: plan.calcMethod === 'equal_12' ? 'شهري' : 'يومي',
+      periodTypeLabel: 'شهري',
       fromDate: plan.period.fromDate,
       toDate: plan.period.toDate,
       expectedAmount: plan.totalAmount,
