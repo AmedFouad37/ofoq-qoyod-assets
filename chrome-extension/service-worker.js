@@ -7,7 +7,7 @@
 // - Resolves Asset IDs & submits DE form 100% first-party inside Qoyod's MAIN world, then auto-closes the window.
 
 const DEFAULT_DE_URL = 'https://app.qoyod.com/tenant/depreciations/new';
-const EXT_VERSION = '1.7.7';
+const EXT_VERSION = '1.7.8';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -459,26 +459,66 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       return { ok: false };
     };
 
-    // STEP 2: Pick Classification ("السيارات") EXCLUSIVELY (unchecking "جميع التصنيفات" / "All"!)
-    const catRes = await selectViaRealWidgetSearch(catSel, {
-      wantedCandidates: [cfg.classification || 'سيارات', 'السيارات', 'سيارات', 'Fleet', 'Vehicles'],
-      searchQueries: ['', 'سيارات'],
-      excludePatterns: ['جميع التصنيفات', 'all'],
-    });
-    if (!catRes.ok) {
-      return { ok: false, error: 'تعذر اختيار تصنيف الأصل (السيارات) داخل قيود.' };
-    }
-    const chosenCatId = Array.from(catSel.selectedOptions || [])[0]?.value || catSel.value || '1';
+    // Exact Bootstrap-Select (`selectpicker` + `liveSearch` + `all`) exclusive selector!
+    // Qoyod uses `<select class="selectpicker filter-select-list" multiple="multiple">` with a fake `<option value="All">`.
+    // Passing `All` to Qoyod fails with "Entry must have at least one credit amount" — we MUST select real numeric ID(s) only!
+    const setSelectpickerExclusively = async (sel, valuesArr) => {
+      const vals = (Array.isArray(valuesArr) ? valuesArr : [valuesArr]).map(String).filter(Boolean);
+      for (const opt of sel.options) {
+        opt.selected = vals.includes(String(opt.value));
+      }
+      if (!sel.multiple && vals.length) sel.value = vals[0];
 
-    // Wait up to 3.5s for Qoyod's classification handler to update Fixed Assets / #classification_info_posting
-    for (let w = 0; w < 14; w += 1) {
+      if ($) {
+        const $s = $(sel);
+        if (typeof $s.selectpicker === 'function') {
+          try { $s.selectpicker('refresh'); } catch {}
+          try { $s.selectpicker('deselectAll'); } catch {}
+          try { $s.selectpicker('val', sel.multiple ? vals : vals[0]); } catch {}
+          try { $s.selectpicker('render'); } catch {}
+          // Enforce again in case Qoyod's custom `all` plugin auto-toggled "All" on!
+          for (const opt of sel.options) {
+            if (/^all$/i.test(opt.value) && !vals.includes(opt.value)) opt.selected = false;
+            else if (vals.includes(String(opt.value))) opt.selected = true;
+          }
+          try { $s.trigger('changed.bs.select'); } catch {}
+        } else {
+          try { $s.val(sel.multiple ? vals : vals[0]); } catch {}
+        }
+        try { $s.trigger('change'); } catch {}
+      }
+      sel.dispatchEvent(new Event('input', { bubbles: true }));
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await sleep(180);
+    };
+
+    // STEP 2: Pick Classification ("السيارات") using exact numeric ID via `selectpicker` (NEVER "All"!)
+    let bestCatOpt = null;
+    let bestCatSc = 0;
+    for (const o of catSel.options) {
+      if (!o.value || /^all$/i.test(o.value) || normAr(o.textContent).includes(normAr('جميع التصنيفات'))) continue;
+      const sc = scoreMatch(o.textContent, [cfg.classification || 'سيارات', 'السيارات', 'سيارات', 'Fleet', 'Vehicles']);
+      if (sc > bestCatSc) {
+        bestCatSc = sc;
+        bestCatOpt = o;
+      }
+    }
+    if (!bestCatOpt || bestCatSc < 60) {
+      return { ok: false, error: 'تعذر إيجاد تصنيف الأصل (السيارات) داخل قيود.' };
+    }
+    const chosenCatId = String(bestCatOpt.value);
+    await setSelectpickerExclusively(catSel, [chosenCatId]);
+
+    // Wait up to 4s for Qoyod's `changed.bs.select` / `change` handler to load the 28 real cars into `#depreciation_fixed_assets_`
+    for (let w = 0; w < 16; w += 1) {
       await sleep(250);
       const freshAsset = form.querySelector('select[name="depreciation[fixed_assets][]"]');
-      const infoTxt = (document.querySelector('#classification_info_posting')?.textContent || '').trim();
-      if ((freshAsset && freshAsset.options.length > 2) || infoTxt.length > 0) break;
+      const realOptCount = freshAsset
+        ? Array.from(freshAsset.options).filter((o) => /^\d+$/.test(String(o.value))).length
+        : 0;
+      if (realOptCount > 0) break;
     }
 
-    // Re-query assetSel in case Qoyod's classification AJAX replaced the <select> DOM node!
     const liveAssetSel = form.querySelector('select[name="depreciation[fixed_assets][]"]') || assetSel;
 
     // Universal visible dropdown widget clicker (works for ANY JS dropdown: multipleSelect, SumoSelect, fSelect, Bootstrap-Select, Bootstrap Multiselect, Chosen, Selectize, custom divs!)
@@ -686,121 +726,100 @@ function qoyodMainWorldFillAndSubmit(cfg) {
                 best = it;
               }
             }
-            if (best && bestSc >= 60) return best;
+            if (best && bestSc >= 60) return { ...best, allItems: items };
+            if (items.length && !wantedCandidates.length) return { ...items[0], allItems: items };
           } catch {}
         }
       }
       return null;
     };
 
-    // STEP 3: Search & Select Fixed Asset via Universal Dropdown Box + Select2 + Plugin APIs (or Batch "جميع الأصول")!
+    // STEP 3: Select Fixed Asset(s) using REAL numeric ID(s) via Bootstrap-Select `selectpicker` (NEVER value="All"!)
     let assetPickVia = 'none';
     if (cfg.runMode === 'single') {
       const digits = (String(cfg.assetName || '').match(/\d{3,4}/g) || []).filter((d) => !/^202\d$/.test(d));
-      const firstWord = String(cfg.assetName || '').trim().split(/\s+/)[0] || '';
       const wanted = [cfg.assetName, cfg.assetNameEn, cfg.sku, ...digits].filter(Boolean);
-      const searchQueries = ['', digits[0], firstWord, cfg.assetName, cfg.sku].filter((q, idx, arr) => q !== undefined && arr.indexOf(q) === idx);
 
-      // 1) Try real visible dropdown box click & search FIRST (matches how a human searches in Qoyod!)
-      const clickedVis = await clickVisibleDropdownBoxAndPick(liveAssetSel, wanted, [digits[0], firstWord, cfg.assetName].filter(Boolean));
-      let assetRes = clickedVis ? { ok: true, via: 'visible_dropdown_click' } : { ok: false };
-      assetPickVia = assetRes.via || 'none';
-
-      // 2) Try Select2 / checkbox / native option matcher
-      if (!assetRes.ok) {
-        assetRes = await selectViaRealWidgetSearch(liveAssetSel, {
-          wantedCandidates: wanted,
-          searchQueries,
-          excludePatterns: ['جميع الاصول', 'جميع الأصول', 'all', 'يرجى الاختيار'],
-        });
-        assetPickVia = assetRes.via || 'none';
-      }
-
-      // 3) Fallback: First-party AJAX fetch + full plugin sync (multipleSelect, SumoSelect, fSelect, selectize, multiselect, selectpicker, select2, chosen) + visible click!
-      if (!assetRes.ok) {
-        const fetched = await discoverAssetViaFirstPartyAjax(chosenCatId, wanted);
-        if (fetched) {
-          const strVal = String(fetched.value);
-          let opt = Array.from(liveAssetSel.options).find((o) => String(o.value) === strVal);
-          if (!opt) {
-            opt = new Option(fetched.text, strVal, true, true);
-            liveAssetSel.appendChild(opt);
-          }
-          for (const o of liveAssetSel.options) o.selected = String(o.value) === strVal;
-          if (!liveAssetSel.multiple) liveAssetSel.value = strVal;
-
-          // Sync ALL known dropdown plugin instances
-          try { if (liveAssetSel.sumo) { liveAssetSel.sumo.reload(); liveAssetSel.sumo.unSelectAll(); liveAssetSel.sumo.selectItem(strVal); } } catch {}
-          try { if (liveAssetSel.selectize) { liveAssetSel.selectize.addOption({ value: strVal, text: fetched.text }); liveAssetSel.selectize.setValue(strVal); } } catch {}
-          try { if (liveAssetSel.tomselect) { liveAssetSel.tomselect.addOption({ value: strVal, text: fetched.text }); liveAssetSel.tomselect.setValue(strVal); } } catch {}
-
-          if ($) {
-            const $a = $(liveAssetSel);
-            if (typeof $a.multipleSelect === 'function') {
-              try { $a.multipleSelect('refresh'); } catch {}
-              try { $a.multipleSelect('setSelects', [strVal]); } catch {}
-            }
-            if (typeof $a.fSelect === 'function') {
-              try { $a.fSelect('reload'); } catch {}
-            }
-            if (typeof $a.multiselect === 'function') {
-              try { $a.multiselect('rebuild'); } catch {}
-              try { $a.multiselect('deselectAll', false); } catch {}
-              try { $a.multiselect('select', strVal, true); } catch {}
-              try { $a.multiselect('updateButtonText'); } catch {}
-            }
-            if (typeof $a.selectpicker === 'function') {
-              try { $a.selectpicker('refresh'); } catch {}
-              try { $a.selectpicker('val', liveAssetSel.multiple ? [strVal] : strVal); } catch {}
-              try { $a.selectpicker('render'); } catch {}
-              try { $a.trigger('changed.bs.select'); } catch {}
-            }
-            if ($a.data('chosen')) {
-              try { $a.trigger('chosen:updated'); } catch {}
-            }
-            try { $a.val(liveAssetSel.multiple ? [strVal] : strVal).trigger('change'); } catch {}
-            const s2a = $a.data('select2');
-            if (s2a) {
-              const fullData = { ...(fetched.raw || {}), id: strVal, text: fetched.text, element: opt, selected: true };
-              try {
-                if (typeof s2a.trigger === 'function') s2a.trigger('select', { data: fullData });
-                else $a.trigger($.Event('select2:select', { params: { data: fullData } }));
-              } catch {}
-            }
-          }
-          liveAssetSel.dispatchEvent(new Event('input', { bubbles: true }));
-          liveAssetSel.dispatchEvent(new Event('change', { bubbles: true }));
-
-          // Verify visible widget box updated; if still "يرجى الاختيار", click it and pick by value/text!
-          await sleep(200);
-          await clickVisibleDropdownBoxAndPick(liveAssetSel, wanted, [digits[0], firstWord].filter(Boolean), strVal);
-
-          assetRes = { ok: true, via: 'ajax_full_sync' };
-          assetPickVia = 'ajax_full_sync';
+      // 1) Look for the car directly inside `liveAssetSel.options` (strictly numeric IDs, skipping "All" and empty!)
+      let matchedOpt = null;
+      let bestSc = 0;
+      for (const o of liveAssetSel.options) {
+        if (!o.value || /^all$/i.test(o.value) || normAr(o.textContent).includes(normAr('جميع الاصول')) || normAr(o.textContent).includes(normAr('يرجى الاختيار'))) {
+          continue;
+        }
+        const sc = scoreMatch(o.textContent, wanted);
+        if (sc > bestSc) {
+          bestSc = sc;
+          matchedOpt = o;
         }
       }
 
-      if (!assetRes.ok) {
+      // 2) If Qoyod's AJAX didn't pre-populate `liveAssetSel.options`, fetch via first-party AJAX and append the real numeric option!
+      if (!matchedOpt || bestSc < 60) {
+        const fetched = await discoverAssetViaFirstPartyAjax(chosenCatId, wanted);
+        if (fetched && fetched.value && !/^all$/i.test(String(fetched.value))) {
+          const fVal = String(fetched.value);
+          matchedOpt = Array.from(liveAssetSel.options).find((o) => String(o.value) === fVal);
+          if (!matchedOpt) {
+            matchedOpt = new Option(fetched.text, fVal, false, false);
+            liveAssetSel.appendChild(matchedOpt);
+          }
+          assetPickVia = 'selectpicker_ajax';
+        }
+      } else {
+        assetPickVia = 'selectpicker_opt';
+      }
+
+      if (!matchedOpt || /^all$/i.test(String(matchedOpt.value))) {
         return {
           ok: false,
-          error: `تعذر البحث عن الأصل (${cfg.assetName}) وتحديده داخل قائمة قيود.`,
+          error: `تعذر إيجاد المعرّف الرقمي للسيارة (${cfg.assetName}) داخل قائمة الأصول بقيود.`,
         };
       }
-      await sleep(1400);
 
-      const selectedVal = Array.from(liveAssetSel.selectedOptions || [])[0]?.value || liveAssetSel.value || '';
+      const targetAssetId = String(matchedOpt.value);
+      await setSelectpickerExclusively(liveAssetSel, [targetAssetId]);
+      await sleep(1200);
+
+      // Double-check `All` wasn't re-added by Qoyod's `all` plugin, and set hidden `asset_ids` to the real numeric ID!
+      for (const o of liveAssetSel.options) {
+        o.selected = String(o.value) === targetAssetId;
+      }
       const assetIdsHidden = form.querySelector('input[name="asset_ids"]');
-      if (assetIdsHidden && !assetIdsHidden.value && selectedVal) {
-        assetIdsHidden.value = String(selectedVal);
+      if (assetIdsHidden) {
+        assetIdsHidden.value = targetAssetId;
       }
     } else {
-      const batchRes = await selectViaRealWidgetSearch(liveAssetSel, {
-        wantedCandidates: ['جميع الأصول', 'جميع الاصول', 'All Assets', 'All', 'الكل'],
-        searchQueries: ['', 'جميع'],
-        excludePatterns: ['يرجى الاختيار'],
-      });
-      assetPickVia = batchRes.via || 'batch';
-      await sleep(1400);
+      // Batch mode ("جميع الأصول"): select ALL real numeric car IDs (never bare "All" alone which causes 0 credit lines!)
+      let realOpts = Array.from(liveAssetSel.options).filter(
+        (o) => /^\d+$/.test(String(o.value)) && !normAr(o.textContent).includes(normAr('جميع الاصول'))
+      );
+      if (!realOpts.length) {
+        const fetchedBatch = await discoverAssetViaFirstPartyAjax(chosenCatId, []);
+        for (const it of fetchedBatch?.allItems || []) {
+          if (!/^\d+$/.test(String(it.value))) continue;
+          if (!Array.from(liveAssetSel.options).some((o) => String(o.value) === String(it.value))) {
+            liveAssetSel.appendChild(new Option(it.text, String(it.value), false, false));
+          }
+        }
+        realOpts = Array.from(liveAssetSel.options).filter(
+          (o) => /^\d+$/.test(String(o.value)) && !normAr(o.textContent).includes(normAr('جميع الاصول'))
+        );
+      }
+      if (realOpts.length > 0) {
+        const allNumericIds = realOpts.map((o) => String(o.value));
+        await setSelectpickerExclusively(liveAssetSel, allNumericIds);
+        const assetIdsHidden = form.querySelector('input[name="asset_ids"]');
+        if (assetIdsHidden) assetIdsHidden.value = allNumericIds.join(',');
+        assetPickVia = `selectpicker_batch_${allNumericIds.length}`;
+      } else {
+        const allOpt =
+          Array.from(liveAssetSel.options).find((o) => normAr(o.textContent).includes(normAr('جميع الاصول')) || /^all$/i.test(o.value)) ||
+          liveAssetSel.options[0];
+        if (allOpt) await setSelectpickerExclusively(liveAssetSel, [String(allOpt.value)]);
+        assetPickVia = 'selectpicker_batch_all';
+      }
+      await sleep(1200);
     }
 
     // Helper to set date inputs via Qoyod's own Datepicker API
@@ -930,10 +949,22 @@ function qoyodMainWorldFillAndSubmit(cfg) {
       await sleep(300);
     }
 
+    // Right before clicking Save, ensure neither `catSel` nor `liveAssetSel` has fake "All" selected alongside real numeric IDs!
+    if (Array.from(catSel.selectedOptions || []).some((o) => /^\d+$/.test(o.value))) {
+      for (const o of catSel.options) {
+        if (/^all$/i.test(o.value)) o.selected = false;
+      }
+    }
+    if (Array.from(liveAssetSel.selectedOptions || []).some((o) => /^\d+$/.test(o.value))) {
+      for (const o of liveAssetSel.options) {
+        if (/^all$/i.test(o.value)) o.selected = false;
+      }
+    }
+
     const monthField = form.querySelector('[name="depreciation[month]"]');
     const refVal = (refInp?.value || '').trim() || null;
     const selectedCats = Array.from(catSel.selectedOptions || []).map((o) => o.value).join(',');
-    const selectedAssets = Array.from(assetSel.selectedOptions || []).map((o) => o.value).join(',');
+    const selectedAssets = Array.from(liveAssetSel.selectedOptions || []).map((o) => o.value).join(',');
     const visibleInvalidEls = Array.from(form.querySelectorAll(':invalid'))
       .filter((e) => isVis(e))
       .map((e) => e.name || e.id || e.tagName);
